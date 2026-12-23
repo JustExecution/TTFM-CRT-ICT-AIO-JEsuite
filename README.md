@@ -1,4 +1,4 @@
-# TTFM-CRT-ICT-AIO-JEsuite
+# TTFM-Gxt-CRT-ICT-AIO-JEsuite
 # HTF Suite AIO(ALL IN ONE)
 
 An all-in-one higher-timeframe (HTF) indicator for TradingView, written in **Pine Script v6**. It is built for traders who work with **TTFM, GxT, CRT and ICT** concepts: HTF candle profiling, C2 closures, CISD, SMT/PSP and liquidity, all on one chart.
