@@ -1,0 +1,8 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// Created by JustExecution
+// Special thanks to all the open-source contributors, especially:
+// Ken - @irlfarmer,@ICT2023Trader, CantoLab, @cdikici71, @fxraptor_alpha
+// Thanks to ICT, TTrades, AMtrades for their videos on youtube
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("HTF SUIT AIO", shorttitle = "JE suite", overlay = true, calc_bars_count = 5000, max_bars_back = 5000, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
