@@ -3,6 +3,3704 @@
 // Created by JustExecution
 // Special thanks to all the open-source contributors, especially:
 // Ken - @irlfarmer,@ICT2023Trader, CantoLab, @cdikici71, @fxraptor_alpha
-// Thanks to ICT, TTrades, AMtrades for their videos on youtube
 // ═══════════════════════════════════════════════════════════════════════════
 indicator("HTF SUIT AIO", shorttitle = "JE suite", overlay = true, calc_bars_count = 5000, max_bars_back = 5000, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+//#region [INPUTS]
+
+grpLook    = '◆ 00 · LOOK & FEEL  ━━━━━━━━━━━━━━━━━━━━━━'
+grpModel   = '◆ 01 · CORE  ━━━━━━━━━━━━━━━━━━━━━━━━'
+grpBias    = '◆ 01b · BIAS & FILTER  ━━━━━━━━━━━━━━━━━'
+grpCandles = '◆ 02 · HTF DECK  ━━━━━━━━━━━━━━━━━━━━━━'
+grpFeat    = '◆ 03 · DECK SIGNALS  (FVG · C1-C3)  ━━━━━━━━'
+grpVisuals = '◆ 04 · MODEL INK  ━━━━━━━━━━━━━━━━━━━━━'
+grpStdDev  = '◆ 05 · PROJECTIONS  ━━━━━━━━━━━━━━━━━━━━'
+grpLiq     = '◆ 06 · LIQUIDITY  (BSL / SSL)  ━━━━━━━━━━━'
+grpFvg     = '◆ 07 · GAPS  (HTF FVG)  ━━━━━━━━━━━━━━━━━'
+grpLvl     = '◆ 08 · LEVELS  (PDH/PDL · PWH/PWL · SESSIONS)  ━'
+grpPair    = '◆ 09 · SMT  PAIRS  ━━━━━━━━━━━━━━━━━━━━━'
+grpHtfSmt  = '◆ 11 · SMT  HTF · PSP  (DECK OVERLAY)  ━━━━━━━━━━'
+grpDash    = '◆ 12 · PANEL  ━━━━━━━━━━━━━━━━━━━━━━━━'
+
+// ---- 00 look
+gTextColor = input.color(#2e2e2e, 'Text Colour', group = grpLook, inline = 'gtxt')
+gMono      = input.bool(false, 'Monospaced Font', group = grpLook, inline = 'gtxt')
+gFont      = gMono ? font.family_monospace : font.family_default
+
+// ---- 01 core
+showAlerts          = false
+showEarlyCisdAlerts = input.bool(false, 'Early CISD Alerts?', group = grpModel, inline = 'alerts')
+showSweepC2Alerts   = input.bool(false, 'C2 Closure Alerts?', group = grpModel, inline = 'alerts', tooltip = "Fires when a Candle 1 Sweep line is drawn together with a confirmed C2 close. Replaces the plain 'C2 formed' alert when ON.")
+sweepC2AlertTemplate = input.string('{side} Sweep + C2 confirmed on {ticker}', 'C2 Closure Alert Message', group = grpModel, tooltip = "Placeholders: {side} -> Bullish/Bearish, {ticker} -> symbol.")
+showHtf2C2Alerts    = input.bool(false, 'HTF2 C2 Alerts?', group = grpModel, inline = 'alerts2', tooltip = 'Separate alert when a C2 forms on HTF2.')
+showCisdAlerts      = input.bool(true, 'CISD Alerts? (incl. continuation)', group = grpModel, inline = 'alerts2', tooltip = 'Fires when the model CISD (C2 + CISD) or a continuation CISD confirms.')
+showHistory = input.int(1, 'History', minval = 0, maxval = 40, group = grpModel, tooltip = 'Number of past setups to keep drawn. 0 = unlimited.')
+showEarlyCisd = input.bool(true, 'Early CISD', group = grpModel)
+
+// ---- 01b bias
+biasFilter     = input.string('Auto', 'Bias', options = ['Auto', 'Neutral', 'Bearish', 'Bullish'], group = grpBias, tooltip = "Auto = follow the profile TF candle (see below). Neutral = no filtering. Bullish / Bearish = manual: only that direction's CISD, continuation CISD, C2 setups and chart SMT are drawn.")
+biasSrc        = input.string('Profile TF (HTF2)', 'Profile Source', options = ['Profile TF (HTF2)', 'Model TF (HTF1)'], group = grpBias, tooltip = "Which deck candle profiles the bias. Profile TF is the one above the model TF (5m chart: model 1H, profile 4H). Falls back to the model TF when no profile TF exists for the chart.")
+biasNeedClose  = input.bool(true, 'Require Candle Close', group = grpBias, tooltip = "ON: bias only changes when a profile candle CLOSES (C2 formed or close beyond C1). OFF: a live C2 (swept C1, trading back inside) already counts, shown as 'C2?'.")
+biasNeedCisd   = input.bool(true, 'C2 Needs LTF CISD', group = grpBias, tooltip = "Auto only. A profile-TF C2 (e.g. 4H) only counts once a CISD on the aligned lower TF (e.g. 15m) has confirmed it. The CISD may confirm during C2 or later in C3: the phase (C3 / expansion) starts the moment it confirms. Without it the chip says 'C2 · WAIT CISD' and no direction is set.")
+biasValTf      = input.string('Auto', 'C2 Validation TF', options = ['Auto', '1', '3', '5', '15', '30'], group = grpBias, tooltip = 'Auto: 4H profile -> 15m, 1H -> 5m, lower -> chart TF. Never lower than the chart TF.')
+biasNeedAgree  = input.bool(false, 'Require Model TF Agreement', group = grpBias, tooltip = "ON: if the model TF (HTF1) has its own decisive candle against the profile TF, bias goes neutral instead of following the profile TF.")
+biasNoPhase    = input.string('Show Both', 'No Phase', options = ['Hide Setups', 'Show Both'], group = grpBias, tooltip = "Auto only. When the profile TF has no decisive candle: hide all directional setups (the status chip says NO PHASE) or show both directions.")
+biasNeedStar   = input.bool(false, 'Reversal Needs ★ (2-Stage)', group = grpBias, tooltip = "Auto only. ON: a C2 reversal on the profile TF only sets the bias when it is a 2-stage . Otherwise the chip says WAIT 2-STAGE and nothing directional is drawn.")
+biasErase      = input.bool(true, 'Erase Opposing On Flip', group = grpBias, tooltip = "When the bias flips, CISD / continuation CISD / early CISD / C2 setups of the now-disallowed direction are removed from the chart.")
+biasDeck       = input.bool(true, 'Deck Follows Bias', group = grpBias, tooltip = "Also filter the SMT pills on the HTF decks by bias. OFF keeps the decks as a full map (both directions).")
+chipShow       = input.bool(true, 'Status Chip', group = grpBias, inline = 'chip', tooltip = 'Small status line: bias mode, TF chain and the profile phase (e.g. AUTO · 5m ▸ 1H ▸ 4H · ▼ C3 PHASE).')
+chipVert       = input.string('Bottom', '', options = ['Top', 'Middle', 'Bottom'], group = grpBias, inline = 'chip')
+chipHoriz      = input.string('Right', '', options = ['Left', 'Center', 'Right'], group = grpBias, inline = 'chip')
+
+// ---- 02 deck
+htfCandleCount = input.int(6, 'HTF Candles', minval = 1, maxval = 10, group = grpCandles, inline = 'count')
+hideHtf        = input.bool(false, 'Hide?', group = grpCandles, inline = 'count', tooltip = 'Hide the HTF candle decks')
+showHtf2       = input.bool(true, 'Profile TF (HTF2)', group = grpCandles, inline = 'extrahtf', tooltip = 'Deck on the right: the profile TF that drives the auto bias (5m chart: 4H). The model TF (HTF1, 5m chart: 1H) sits in the middle and the lower TF (HTF3, 5m chart: 30m) on the left.')
+showHtf3       = input.bool(true, 'Lower TF (HTF3)', group = grpCandles, inline = 'extrahtf')
+showHtf2Sweep  = input.bool(true, 'Profile C1 Sweep', group = grpCandles, inline = 'extrahtfsweep')
+showHtf3Sweep  = input.bool(true, 'Lower C1 Sweep', group = grpCandles, inline = 'extrahtfsweep')
+candleOffsetIn = input.int(12, 'Distance from Candles', minval = 0, group = grpCandles)
+htfGapBars     = input.int(8, 'Distance Between HTFs', minval = 2, group = grpCandles)
+cfdAlignMode   = input.string('Auto', 'Align 4H to Futures Session', options = ['Off', 'Auto', 'Always'], group = grpCandles, tooltip = "Rebuilds 2H/3H/4H/6H/8H/12H candles from chart bars anchored at the hour below (NY time), so CFD / forex / index feeds show the same candles as NQ / ES / GC.\nAuto = only on cfd / forex / index symbols. Always = also on futures. Needs a chart TF of 1H or lower.")
+cfdAnchor      = input.int(18, 'Anchor Hour (NY)', minval = 0, maxval = 23, group = grpCandles, tooltip = '18 = 4H candles open at 18, 22, 2, 6, 10, 14.')
+
+bullBody   = input.color(#f7f7f7, 'Body', group = grpCandles, inline = 'body')
+bearBody   = input.color(#616161, '', group = grpCandles, inline = 'body')
+borderBull = input.color(#9c9c9c, 'Borders', group = grpCandles, inline = 'border')
+borderBear = input.color(#4a4a4a, '', group = grpCandles, inline = 'border')
+wickBull   = input.color(#9c9c9c, 'Wick', group = grpCandles, inline = 'wick')
+wickBear   = input.color(#9c9c9c, '', group = grpCandles, inline = 'wick')
+
+showHtfOpen  = input.bool(true, 'HTF Open', group = grpCandles, inline = 'htfopen')
+htfOpenColor = input.color(color.new(#1a1a1a, 30), '', group = grpCandles, inline = 'htfopen')
+htfOpenStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'htfopen')
+htfOpenWidth = input.int(1, '', minval = 1, group = grpCandles, inline = 'htfopen')
+
+showHtfTf     = input.bool(true, 'HTF Info', group = grpCandles, inline = 'htfinfo', tooltip = 'TF label and/or countdown centred above each deck.')
+showHtfTimer  = input.bool(true, 'Countdown', group = grpCandles, inline = 'htfinfo')
+showHtfStamps = input.bool(false, 'Time Stamps', group = grpCandles, inline = 'htfinfo', tooltip = 'Tiny open time (or day name for daily+) inside each closed HTF candle. The live candle has none.')
+
+showVlines = input.bool(false, 'O/C Time', group = grpCandles, inline = 'vline')
+lineColor  = input.color(color.new(color.gray, 60), '', group = grpCandles, inline = 'vline')
+lineStyle  = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'vline')
+lineWidth  = input.int(1, '', minval = 1, group = grpCandles, inline = 'vline')
+
+showLH  = input.bool(false, 'L/H Lines', group = grpCandles, inline = 'lh')
+lhColor = input.color(color.new(#1a1a1a, 30), '', group = grpCandles, inline = 'lh')
+lhStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpCandles, inline = 'lh')
+lhWidth = input.int(1, '', minval = 1, group = grpCandles, inline = 'lh')
+
+// ---- 03 deck signals
+fvgWhere   = input.string('Chart + Overlay', 'FVG Display', options = ['Chart Only', 'Overlay Only', 'Chart + Overlay'], group = grpFeat, tooltip = "Where HTF FVGs are drawn. Which TFs: toggles in '07 · GAPS'. Overlay FVGs sit between the deck candles (HTF2/3 also need 'Show HTF 2/3').")
+ovClearPct = input.int(18, 'Label Clearance %', minval = 0, maxval = 80, group = grpFeat, tooltip = 'Extra space (% of deck height) the TF label is lifted when C1-C3 marks / SMT pills sit above the candles.')
+c123Show   = input.bool(true, 'C1-C2-C3 Labels', group = grpFeat, inline = 'c123', tooltip = 'Marks C1/C2/C3 on the deck for the latest sweep formation, per deck.')
+c123Color  = input.color(#2e2e2e, '', group = grpFeat, inline = 'c123')
+c123Size   = input.string('Tiny', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpFeat, inline = 'c123')
+
+// ---- 04 model ink
+showLabels  = input.bool(true, 'Labels?', group = grpVisuals, inline = 'lbl')
+labelSize   = input.string('Tiny', '', group = grpVisuals, inline = 'lbl', options = ['Tiny', 'Small', 'Normal', 'Large', 'Huge'])
+c2c3c4Color = input.color(#2e2e2e, '', group = grpVisuals, inline = 'lbl')
+showSweep   = input.bool(true, 'Candle 1 Sweep', group = grpVisuals, inline = 'sweep')
+sweepColor  = input.color(#636363, '', group = grpVisuals, inline = 'sweep')
+sweepStyle  = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'sweep')
+sweepWidth  = input.int(1, '', minval = 1, group = grpVisuals, inline = 'sweep')
+sweepHistory = input.int(1, 'Sweep History', minval = 1, group = grpVisuals, tooltip = 'Number of most recent Candle 1 Sweep lines kept on the chart')
+
+earlyCisdBullColor = input.color(color.new(#065da5, 0), 'Early CISD', group = grpVisuals, inline = 'earlycisd')
+earlyCisdBearColor = input.color(color.new(color.red, 0), '', group = grpVisuals, inline = 'earlycisd')
+earlyCisdStyle     = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'earlycisd')
+earlyCisdWidth     = input.int(1, '', minval = 1, group = grpVisuals, inline = 'earlycisd')
+
+cisdBullColor = input.color(color.new(color.blue, 0), 'CISD  Bull / Bear', group = grpVisuals, inline = 'cisdcol', tooltip = 'The CISD is part of the model: C2 + CISD on the model TF, then continuation CISDs in the same direction while price ladders (through C4). Early CISD above is the live preview before the C2 closes.')
+cisdBearColor = input.color(color.new(color.red, 0), '', group = grpVisuals, inline = 'cisdcol')
+cisdBullStyle = input.string('Solid', 'Style  Bull / Bear', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'cisdsty')
+cisdBearStyle = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'cisdsty')
+cisdBullWidth = input.int(2, 'Width  Bull / Bear', minval = 1, group = grpVisuals, inline = 'cisdw')
+cisdBearWidth = input.int(2, '', minval = 1, group = grpVisuals, inline = 'cisdw')
+showCisdLbl   = input.bool(false, 'CISD Labels', group = grpVisuals, tooltip = 'Text label (+CISD / -CISD) at the end of every model CISD and continuation CISD. Early CISD never carries a label.')
+cisdOffset    = input.int(2, 'Line Extension (bars)', minval = 0, maxval = 20, group = grpVisuals, tooltip = 'Bars to extend a confirmed CISD line past its confirmation bar.')
+
+showIcCisd = input.bool(true, 'Continuation CISD', group = grpVisuals, inline = 'prot', tooltip = "Continuations after the model CISD. A swing counts when it traded into a same-direction fair value gap or took an earlier untaken swing, and price then closes through the opposite candles that led into it: a line at the level that was closed through (and the dot, if turned on).")
+protStyle  = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'prot')
+protWidth  = input.int(1, '', minval = 1, group = grpVisuals, inline = 'prot')
+showIcDot  = input.bool(true, 'Protected Swing Dot', group = grpVisuals, inline = 'protdot', tooltip = 'ON: a dot on the protected swing (gray once price takes it back). OFF: no dot, the continuation CISD works the same and only its line (and label) is drawn.')
+
+showEQ  = input.bool(false, 'Candle Equilibrium', group = grpVisuals, inline = 'eq')
+eqColor = input.color(color.new(#000000, 0), '', group = grpVisuals, inline = 'eq')
+eqStyle = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpVisuals, inline = 'eq')
+eqWidth = input.int(1, '', minval = 1, group = grpVisuals, inline = 'eq')
+
+showTSpot      = input.bool(false, 'T-Spot Box', group = grpVisuals, inline = 'tspot')
+tSpotBullColor = input.color(color.new(color.rgb(165, 214, 167), 80), '', group = grpVisuals, inline = 'tspot')
+tSpotBearColor = input.color(color.new(color.gray, 80), '', group = grpVisuals, inline = 'tspot')
+
+// ---- 05 projections
+showStdDev  = input.bool(true, 'Enable Projections?', group = grpStdDev, inline = 'stdb')
+stdDevInput = input.string('-1,-2,-2.5, -4, -4.5', '', group = grpStdDev, inline = 'stdb')
+stdDevCalc  = input.string('Wick', 'Method', options = ['Wick', 'Body'], group = grpStdDev, inline = 'stdb')
+stdDevColor = input.color(color.new(#000000, 0), 'Label Colour', group = grpStdDev)
+
+// ---- 06 liquidity: chart BSL/SSL, HTF BSL/SSL, PDH/PDL, PWH/PWL and session H/L all feed ONE registry
+showLiq        = input.bool(true, 'Show Liquidity Lines', group = grpLiq, tooltip = 'Levels at the same price merge into ONE line with a combined label, e.g. 4H BSL+AH+PDH. Turning this off hides all liquidity lines.')
+showLiqChart   = input.bool(false, 'Chart-TF BSL/SSL', group = grpLiq, inline = 'liqsrc')
+showLiqHtf1    = input.bool(true, 'HTF1 BSL/SSL', group = grpLiq, inline = 'liqsrc')
+showLiqHtf2    = input.bool(true, 'HTF2 BSL/SSL', group = grpLiq, inline = 'liqsrc2')
+showLiqHtf3    = input.bool(false, 'HTF3 BSL/SSL', group = grpLiq, inline = 'liqsrc2')
+liqSwingLen    = input.int(5, 'Chart Swing Length', minval = 1, group = grpLiq, tooltip = 'Bars on each side used to confirm a chart-TF swing high/low. HTF swings use 1 candle each side.')
+liqMaxLines    = input.int(3, 'Max Levels Per Source / Side', minval = 1, maxval = 20, group = grpLiq)
+liqMergeTicks  = input.int(2, 'Merge Tolerance (ticks)', minval = 0, maxval = 100, group = grpLiq, tooltip = 'Levels within this many ticks of each other are drawn as one line.')
+liqColor       = input.color(color.new(color.gray, 5), 'Line Colour', group = grpLiq, inline = 'liqstyle')
+liqStyleStr    = input.string('Solid', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpLiq, inline = 'liqstyle')
+liqWidth       = input.int(1, '', minval = 1, group = grpLiq, inline = 'liqstyle')
+liqShowLabel   = input.bool(true, 'Show Labels', group = grpLiq, inline = 'liqlbl')
+liqShowPrice   = input.bool(false, 'Show Price', group = grpLiq, inline = 'liqlbl')
+liqLabelSize   = input.string('Tiny', 'Label Size', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpLiq)
+liqShowSwept   = input.bool(true, 'Show Swept Levels', group = grpLiq, inline = 'liqswept')
+liqSweptColor  = input.color(color.new(color.gray, 70), '', group = grpLiq, inline = 'liqswept')
+liqSweptStyleStr = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpLiq, inline = 'liqswept')
+liqSweptKeep   = input.int(200, 'Keep Swept (bars)', minval = 10, group = grpLiq)
+
+// ---- 07 FVG
+showFvgHtf1  = input.bool(true,  'HTF1', group = grpFvg, inline = 'fvgtf', tooltip = 'FVGs on the same TFs the model uses (HTF1 / HTF2 / HTF3 from the auto alignment).')
+showFvgHtf2  = input.bool(true, 'Profile', group = grpFvg, inline = 'fvgtf')
+showFvgHtf3  = input.bool(false, 'Lower', group = grpFvg, inline = 'fvgtf')
+showFvgChart   = input.bool(false, 'Chart TF', group = grpFvg, inline = 'fvgtf', tooltip = 'Draw chart-timeframe FVGs. They are tracked internally for the continuation CISD even when this is off.')
+showBullFvg  = input.bool(true, 'Bullish', group = grpFvg, inline = 'fvgtype')
+showBearFvg  = input.bool(true, 'Bearish', group = grpFvg, inline = 'fvgtype')
+fvgBullColor = input.color(color.new(#0096ff, 88), 'Bull', group = grpFvg, inline = 'fvgcolor')
+fvgBearColor = input.color(color.new(#f7525f, 88), 'Bear', group = grpFvg, inline = 'fvgcolor')
+fvgShowMid   = input.bool(false, 'Midline', group = grpFvg, inline = 'fvgmid')
+fvgMidStyle  = input.string('Dotted', '', options = ['Solid', 'Dashed', 'Dotted'], group = grpFvg, inline = 'fvgmid')
+fvgShowLbl   = input.bool(true, 'Label', group = grpFvg, inline = 'fvglbl')
+fvgLblColor  = input.color(#4a4a4a, '', group = grpFvg, inline = 'fvglbl')
+fvgLblSize   = input.string('Tiny', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpFvg, inline = 'fvglbl')
+fvgMaxCount  = input.int(3, 'Max FVGs Per TF', minval = 1, maxval = 50, group = grpFvg)
+fvgChartMax    = input.int(4, 'Max Chart FVGs', minval = 1, maxval = 30, group = grpFvg)
+fvgChartMinAtr = input.float(0.3, 'Chart FVG Min Size (x ATR)', minval = 0, step = 0.05, group = grpFvg)
+
+// ---- 08 levels (all register into the liquidity registry; lines start at the exact swing bar)
+klShow      = input.bool(true, 'Enable PD/PW + Sessions', group = grpLvl, tooltip = 'Intraday charts only. All times use the timezone below.')
+klTz        = input.string('America/New_York', 'Timezone', group = grpLvl)
+klDayStart  = input.string('6 PM', 'Day Starts At', options = ['Midnight', '6 PM'], group = grpLvl, tooltip = "Defines a 'day' for PDH/PDL and a 'week' for PWH/PWL.\nMidnight = calendar day / Monday week\n6 PM = futures/forex session day / Sunday 6 PM week")
+klHistory   = input.int(1, 'Past Day/Week Levels Kept', minval = 1, maxval = 20, group = grpLvl)
+showPDH     = input.bool(true, 'PDH', group = grpLvl, inline = 'pd')
+showPDL     = input.bool(true, 'PDL', group = grpLvl, inline = 'pd')
+showPWH     = input.bool(true, 'PWH', group = grpLvl, inline = 'pd')
+showPWL     = input.bool(true, 'PWL', group = grpLvl, inline = 'pd')
+sessHistory = input.int(2, 'Sessions To Keep', minval = 1, maxval = 10, group = grpLvl, tooltip = 'Past sessions kept per session. Session names become the label prefix: A -> AH / AL. Sessions are only shown on charts of 15m or lower.')
+sessMode    = input.string('Lines', 'Session Display', options = ['Lines', 'Box', 'Both'], group = grpLvl, tooltip = 'Lines = session high/low lines only (they merge with other liquidity into one label). Box = range box only. Both = box + lines. Session lines stay on the chart (frozen) after they are swept.')
+sessBoxTransp = input.int(90, 'Box Transparency', minval = 0, maxval = 100, group = grpLvl)
+showSess1  = input.bool(true, '', group = grpLvl, inline = 's1')
+sess1Name  = input.string('A', '', group = grpLvl, inline = 's1')
+sess1Time  = input.session('2000-0000', '', group = grpLvl, inline = 's1', tooltip = 'HHMM-HHMM in the timezone above. May cross midnight.')
+sess1Color = input.color(color.purple, '', group = grpLvl, inline = 's1')
+showSess2  = input.bool(true, '', group = grpLvl, inline = 's2')
+sess2Name  = input.string('L', '', group = grpLvl, inline = 's2')
+sess2Time  = input.session('0200-0700', '', group = grpLvl, inline = 's2')
+sess2Color = input.color(color.teal, '', group = grpLvl, inline = 's2')
+showSess3  = input.bool(true, '', group = grpLvl, inline = 's3')
+sess3Name  = input.string('NY', '', group = grpLvl, inline = 's3')
+sess3Time  = input.session('0930-1100', '', group = grpLvl, inline = 's3')
+sess3Color = input.color(color.new(#0b7866, 0), '', group = grpLvl, inline = 's3')
+
+// ---- 09 SMT pairs
+smtPairMode = input.string("Auto", "Pair Selection", options = ["Auto", "Manual"], group = grpPair, tooltip = "Auto resolves correlated assets from the chart symbol. Manual uses the symbols below.")
+smtCorrType = input.string("Triad", "Correlation Type", options = ["Dyad", "Triad"], group = grpPair, tooltip = "Dyad = 1 comparison asset, Triad = 2 (where the registry has a third market).")
+smtM1  = input.symbol("", "Manual Pair 1", inline = "m1", group = grpPair)
+smtMi1 = input.bool(false, "Inverse", inline = "m1", group = grpPair)
+smtM2  = input.symbol("", "Manual Pair 2", inline = "m2", group = grpPair)
+smtMi2 = input.bool(false, "Inverse", inline = "m2", group = grpPair)
+smtM3  = input.symbol("", "Manual Pair 3", inline = "m3", group = grpPair)
+smtMi3 = input.bool(false, "Inverse", inline = "m3", group = grpPair)
+
+// ---- 10 chart-TF SMT window + direction colours (used by HTF SMT / cCISD / 2-stage)
+cxLook    = input.int(10, 'Continuation SMT Lookback (bars)', minval = 3, group = grpHtfSmt, tooltip = 'Used by continuation CISD and as a stage of the 2-stage SMT.')
+sxColBear = input.color(#de5c5c, 'Chart SMT Colour (By Direction)  Bear / Bull', inline = 'sc', group = grpHtfSmt)
+sxColBull = input.color(#0096ff, '', inline = 'sc', group = grpHtfSmt)
+
+// ---- 11 HTF SMT (overlay only) + PSP / 2-stage
+hxShow      = input.bool(true, "Show HTF SMT on Deck", group = grpHtfSmt, tooltip = "Candle-to-candle SMT lines drawn on every HTF deck (HTF1 / HTF2 / HTF3) using the pairs from '09 · SMT PAIRS'.")
+hxLbOn      = input.bool(true, 'Multi-Candle SMT (Lookback)', group = grpHtfSmt, inline = 'hxlb', tooltip = 'SMT drawn to the exact swing candle. The classic previous-candle SMT stays.')
+hxLb        = input.int(10, 'Lookback (candles)', minval = 3, maxval = 30, group = grpHtfSmt, inline = 'hxlb')
+hxLbStyle   = input.string('Solid', 'Lookback Line Style', options = ['Solid', 'Dashed', 'Dotted'], group = grpHtfSmt)
+hxKeepClassic = input.bool(false, 'Also Keep Last-Candle SMT Line', group = grpHtfSmt, tooltip = 'OFF (default)')
+smtSetups  = input.bool(true, 'SMT Setups (SMT + CISD)', group = grpHtfSmt, tooltip = 'Treat an HTF SMT + CISD as a valid setup on its own. Adds the C3 closure setup type: this asset did not sweep C1 but a correlated asset did (SMT), then this assets CISD confirms. Off = C2 + CISD only. Needs the pairs from 09 · SMT PAIRS.')
+ovSmtBear   = input.color(color.new(#de5c5c, 45), 'Bear / Bull', group = grpHtfSmt, inline = 'ovsmt')
+ovSmtBull   = input.color(color.new(#0096ff, 45), '', group = grpHtfSmt, inline = 'ovsmt')
+ovSmtTag    = input.string('Off', 'Deck SMT Label', options = ['Off', 'Tag', 'Names'], group = grpHtfSmt, tooltip = "Tag = small 'SMT' pill on the line. Names = 'SMT NQ/ES'. Also sets the label text of the chart SMT below.")
+smtChartShow = input.bool(true, 'HTF SMT On Chart', group = grpHtfSmt, tooltip = "Draws the HTF candle SMT (one market takes the previous candle's high / low, another does not) on the chart between the two extremes, labelled with its TF (e.g. '4H SMT'). Follows the bias filter.")
+smtChartMode = input.string('Highest TF Only', 'Chart SMT Display', options = ['Highest TF Only', 'All TFs'], group = grpHtfSmt, tooltip = "Highest TF Only: when several TFs diverge at the same extreme (same swing bar or same price) only the highest TF is drawn, the others are folded into its label (e.g. '4H SMT +1H'). The decks always show every TF separately.")
+smtChartExtreme = input.bool(true, 'Chart SMT: Extreme Only', group = grpHtfSmt, tooltip = 'ON: the highest point for bearish, the lowest for bullish. Decks have their own toggle below.')
+deckSmtExtreme = input.bool(true, 'Deck SMT: Extreme Only', group = grpHtfSmt, tooltip = 'ON: each deck shows only the SMT at the highest high (bearish) and lowest low (bullish).')
+smtChartCol  = input.string('By TF', 'Chart SMT Colour', options = ['By TF', 'By Direction'], group = grpHtfSmt)
+smtTfD       = input.color(#7b3fb5, 'TF Colours  1D+ / 4H / 1H', group = grpHtfSmt, inline = 'tfc1')
+smtTf4H      = input.color(#d9730d, '', group = grpHtfSmt, inline = 'tfc1')
+smtTf1H      = input.color(#1b8f4e, '', group = grpHtfSmt, inline = 'tfc1')
+smtTf30      = input.color(#1f6fd1, '30m / lower', group = grpHtfSmt, inline = 'tfc2')
+smtTfLow     = input.color(#5b6770, '', group = grpHtfSmt, inline = 'tfc2')
+ovTagBear   = input.color(#de5c5c, 'Pill Text  Bear / Bull', group = grpHtfSmt, inline = 'ovtag')
+ovTagBull   = input.color(#0096ff, '', group = grpHtfSmt, inline = 'ovtag')
+psEnable    = input.bool(true, 'PSP / 2-Stage SMT', group = grpHtfSmt, tooltip = 'PSP = a correlated asset closes the same HTF candle in the opposite colour.')
+psTags      = input.bool(true, 'Tag Labels (+PSP / +SMT / ★)', group = grpHtfSmt, tooltip = 'Append PSP / SMT / 2-stage star to the C1 / C2 labels. Hover a label for the asset names.')
+psFilter    = input.string('Off', 'PSP / 2-Stage Filter', options = ['Off', 'PSP', 'SMT', 'PSP or SMT', '2-Stage'], group = grpHtfSmt, tooltip = 'Setups that do not meet this get dimmed deck labels.')
+showPsAlerts = input.bool(false, '2-Stage Alerts?', group = grpHtfSmt, tooltip = 'Alert when a 2-stage SMT first appears on a live / formed C2 model.')
+
+// ---- 12 panel (info table)
+tbl_show        = input.bool(true, 'Show Info?', group = grpDash, inline = 'info')
+tbl_style       = input.string('Text', '', options = ['Table', 'Text'], group = grpDash, inline = 'info')
+tbl_text_size   = input.string('Tiny', '', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grpDash, inline = 'info')
+tbl_border      = input.bool(false, 'Border?', group = grpDash, inline = 'info', tooltip = 'Table: with a background. Text: text only. Border?: a frame around it.\n\nRows: symbol (timeframe), model, time to close, bias, SMT pairs, date.')
+tbl_pos_vert    = input.string('Top', 'Table Location', options = ['Top', 'Middle', 'Bottom'], group = grpDash, inline = 'tblpos')
+tbl_pos_horiz   = input.string('Right', '', options = ['Left', 'Center', 'Right'], group = grpDash, inline = 'tblpos')
+tbl_show_symbol = input.bool(true, 'Asset', group = grpDash, inline = 'r1')
+tbl_ctf         = input.bool(true, 'Chart Timeframe', group = grpDash, inline = 'r1')
+tbl_show_model  = input.bool(true, 'Model', group = grpDash, inline = 'r2')
+tbl_show_time   = input.bool(true, 'Time to Close', group = grpDash, inline = 'r2')
+tbl_show_bias   = input.bool(true, 'Bias', group = grpDash, inline = 'r3')
+tbl_show_smt    = input.bool(true, 'SMT Ticker(s)', group = grpDash, inline = 'r3')
+tbl_show_date   = input.bool(true, 'Date', group = grpDash, inline = 'r4')
+tbl_bg_color    = input.color(#ffffff, 'Colors', group = grpDash, inline = 'tblclr')
+tbl_text_color  = input.color(#787b86, '', group = grpDash, inline = 'tblclr')
+
+color htfInfoColor = gTextColor
+color pnlBg     = tbl_bg_color
+color pnlTxt    = tbl_text_color
+color pnlAlt    = color.new(tbl_text_color, 94)
+color pnlMute   = color.new(tbl_text_color, 45)
+color pnlHdr    = tbl_text_color
+color pnlHdrTxt = tbl_bg_color
+color biasUp    = cisdBullColor
+color biasDn    = cisdBearColor
+
+//#endregion
+
+//#region [CONSTANTS, TYPES AND STATE]
+
+candleW           = 2
+int ext4 = 4 * timeframe.in_seconds() * 1000   // boxes / liquidity lines run 4 bars ahead of the last bar
+candleHalf        = int(candleW / 2)
+candleSpacing     = candleW + 1
+noColor           = color.new(#000000, 100)
+icBackfillMaxBars = 300
+icGreyBars        = 10
+
+fvgOnChart = fvgWhere != 'Overlay Only'
+fvgOvOn    = fvgWhere != 'Chart Only'
+
+type HtfCandle
+    float o
+    float h
+    float l
+    float c
+    int   hBar
+    int   lBar
+    box   body
+    line  wickUp
+    line  wickDown
+    line  eqLine
+    int   midX
+    line  sweepLine   = na
+    bool  triggerBuy  = false
+    bool  triggerSell = false
+    int   openTime    = na
+    label timeLbl     = na
+    float p1h = na
+    float p1l = na
+    float p2h = na
+    float p2l = na
+    float p3h = na
+    float p3l = na
+    float p1o = na
+    float p1c = na
+    float p2o = na
+    float p2c = na
+    float p3o = na
+    float p3c = na
+
+type PeriodState
+    float prevHigh        = na
+    float prevLow         = na
+    int   prevHighBar     = na
+    int   prevLowBar      = na
+    float prevPrevHigh    = na
+    float prevPrevLow     = na
+    int   prevPrevHighBar = na
+    int   prevPrevLowBar  = na
+    bool  prevC2Buy       = false
+    bool  prevC2Sell      = false
+
+type StdDevData
+    array<line>  lines
+    array<label> labels
+
+type ICCisd
+    float level
+    int   startIndex
+    int   endIndex
+    float extremePrice
+    int   extremeIndex
+    bool  taken    = false
+    line  ln       = na
+    label dotLbl   = na
+    label txtLbl   = na
+    bool  isBull   = false
+    int   takenBar = na
+    int   owner    = na
+    bool  frozen   = false
+    int   swBar    = na
+    int   liveHtf  = na
+
+type C2Setup
+    bool  isBull
+    float extreme
+    int   phase     = 1
+    bool  dead      = false
+    label c2Lbl
+    int   c2BarIndex    = na
+    box   c3Box     = na
+    line  c3Dash    = na
+    label c3Lbl     = na
+    float cisdLevel     = na
+    int   cisdIndex     = na
+    bool  cisdConfirmed = false
+    line  cisdLine      = na
+    label cisdLabel     = na
+    int   cisdEndIndex  = na
+    StdDevData stdDevData = na
+    box   c4Box     = na
+    line  c4Dash    = na
+    label c4Lbl     = na
+    float c4Top     = na
+    float c4Bottom  = na
+    bool  c4Invalid = false
+    bool  justConfirmed = false
+    array<ICCisd> icList = na
+    bool  icActive        = false
+    bool  icPending       = false
+    float icLevel         = na
+    int   icStartIndex    = na
+    float icExtreme       = na
+    int   icExtremeIndex  = na
+    float c3Extreme       = na
+    bool  icStopped       = false
+    label c1Lbl           = na
+    int   createdBar      = na
+    int   c3Start         = na
+    int   c4Start         = na
+    float c3Hi            = na
+    float c3Lo            = na
+
+type SetupRecord
+    C2Setup setup
+    int     creationBar
+
+type EarlyCisdRecord
+    line  ln
+    label lbl
+    int   barIndex
+
+type FvgZone
+    box   fvgBox
+    line  midLn  = na
+    label fvgLbl = na
+    float top
+    float bottom
+    bool  isBull
+    int   startTime
+    string tag = ""
+
+type PairData
+    string name
+    bool inv
+    array<float> pHighs
+    array<int> pHighBars
+    array<float> pLows
+    array<int> pLowBars
+
+// One liquidity level. kind: 0 chart pivot, 1 HTF pivot, 2 PD, 3 PW, 4 session
+type Liq
+    float  px
+    bool   hi
+    int    fromTime
+    string tag
+    int    kind
+    bool   swept    = false
+    int    sweptBar = na
+    bool   forming  = false
+    int    sweptTime = na
+
+type SessTracker
+    Liq hiL = na
+    Liq loL = na
+    array<box> bxs = na
+
+var array<HtfCandle>        htfCandles           = array.new<HtfCandle>()
+var array<HtfCandle>        htf2Candles          = array.new<HtfCandle>()
+var array<HtfCandle>        htf3Candles          = array.new<HtfCandle>()
+var array<line>             vLines               = array.new<line>()
+var array<line>             hLines               = array.new<line>()
+var array<line>             lLines               = array.new<line>()
+var array<line>             c1SweepLines         = array.new<line>()
+var PeriodState             state                = PeriodState.new()
+var C2Setup                 buySetup             = na
+var C2Setup                 sellSetup            = na
+var array<SetupRecord>      setupRecords         = array.new<SetupRecord>()
+var array<EarlyCisdRecord>  bullEarlyCisdRecords = array.new<EarlyCisdRecord>()
+var array<EarlyCisdRecord>  bearEarlyCisdRecords = array.new<EarlyCisdRecord>()
+var int                     htfOpenBar           = na
+var line                    htfOpenLn            = na
+var label                   htfInfoLbl           = na
+var label                   htf2InfoLbl          = na
+var label                   htf3InfoLbl          = na
+
+var array<FvgZone> fvgHtf1List = array.new<FvgZone>()
+var array<FvgZone> fvgHtf2List = array.new<FvgZone>()
+var array<FvgZone> fvgHtf3List = array.new<FvgZone>()
+
+var array<box>   ovBoxes  = array.new<box>()
+var array<line>  ovLines  = array.new<line>()
+var array<label> ovLabels = array.new<label>()
+
+var array<Liq>   liqs   = array.new<Liq>()
+var array<line>  liqLns = array.new<line>()
+var array<label> liqLbs = array.new<label>()
+
+var SessTracker sess1 = SessTracker.new(bxs = array.new<box>())
+var SessTracker sess2 = SessTracker.new(bxs = array.new<box>())
+var SessTracker sess3 = SessTracker.new(bxs = array.new<box>())
+
+var array<ICCisd> icDots = array.new<ICCisd>()          // protected swings still being watched
+var array<int>    htfOpenBars = array.new<int>()        // open bars of the last HTF candles, newest first
+var array<ICCisd> ic_registry = array.new<ICCisd>()   // continuation CISDs (Boom IC-CISD), one entry per drawn cCISD
+var int lastCcBullBar = na                            // last continuation CISD per side (qualifier gate)
+var int lastCcBearBar = na
+var int   legFromTime = na   // time of the swing the latest confirmed CISD was built on; chart FVGs must start at/after it
+
+// ---- event memory (times in ms, bars for live checks)
+var int    lastSwHiTime   = na
+var string lastSwHiTag    = ''
+var int    lastSwLoTime   = na
+var string lastSwLoTag    = ''
+var int    lastSessHiTime = na
+var string lastSessHiTag  = ''
+var int    lastSessLoTime = na
+var string lastSessLoTag  = ''
+var int    lastCisdBullTime = na
+var int    lastCisdBearTime = na
+var int    lastCisdBullBar  = na
+var int    lastCisdBearBar  = na
+var float  lastCisdBullLvl  = na
+var float  lastCisdBearLvl  = na
+var int    lastFvgBullTime = na
+var string lastFvgBullTag  = ''
+var int    lastFvgBearTime = na
+var string lastFvgBearTag  = ''
+
+// ---- bar-based qualifier memory for the CISD engine
+var int lastSwHiBar = na
+var int lastSwLoBar = na
+var int lastFvgChartBullBar = na
+var int lastFvgChartBearBar = na
+var int lastSmtHiBar = na
+var int lastSmtLoBar = na
+var int lastSmtHiTime = na
+var int lastSmtLoTime = na
+var int lastPspBar = na
+var array<FvgZone> fvgChartList = array.new<FvgZone>()
+
+bool biasAuto = biasFilter == 'Auto'
+// Initial value = manual bias. In Auto mode these are reassigned once the profile candles are updated (BIAS ENGINE below).
+bool allowBuy  = biasAuto or biasFilter != 'Bearish'
+bool allowSell = biasAuto or biasFilter != 'Bullish'
+
+// ---- bias engine outputs (series, set by the BIAS ENGINE; read by the panel / chip)
+int    biasDir    = 0       // +1 bullish, -1 bearish, 0 neutral / none
+string biasPhase  = ''      // C2? | C3 PHASE | C4 PHASE | EXPANSION | CONT | NO PHASE
+bool   biasConfl  = false   // model TF decisive against profile TF
+string biasQual   = ''      // reversal quality: '★ 4H' | '★ 1H fractal' | '★ 30m fractal' | 'no ★' | '' (not a C2 reversal)
+
+//#endregion
+
+//#region [SMT PAIRS]
+// Auto pair resolver (inlined from AssetCorrelationUtils). Resolved once; shared by the deck overlay and chart HTF SMT.
+bool smtAny = hxShow or smtSetups or psEnable or smtChartShow
+
+f_name(string s) =>
+    array<string> parts = str.split(s, ":")
+    parts.size() > 1 ? parts.get(parts.size() - 1) : s
+
+f_ok(string s) =>
+    s != "" and f_name(s) != syminfo.ticker
+
+f_names(bool a, string an, bool b, string bn, bool c, string cn) =>
+    string s = ""
+    if a
+        s := an
+    if b
+        s := s == "" ? bn : s + "/" + bn
+    if c
+        s := s == "" ? cn : s + "/" + cn
+    s
+
+f_spec() =>
+    string spec = ""
+    string r = syminfo.root
+    string t = str.upper(syminfo.ticker)
+    string tk = syminfo.ticker
+    string p = syminfo.prefix + ":"
+    if syminfo.type == "futures"
+        if r == "NQ"
+            spec := "CME_MINI:ES1!,CBOT_MINI:YM1!"
+        else if r == "ES"
+            spec := "CME_MINI:NQ1!,CBOT_MINI:YM1!"
+        else if r == "YM"
+            spec := "CME_MINI:ES1!,CME_MINI:NQ1!"
+        else if r == "RTY"
+            spec := "CME_MINI:ES1!"
+        else if r == "MNQ"
+            spec := "CME_MINI:MES1!,CBOT_MINI:MYM1!"
+        else if r == "MES"
+            spec := "CME_MINI:MNQ1!,CBOT_MINI:MYM1!"
+        else if r == "MYM"
+            spec := "CME_MINI:MES1!,CME_MINI:MNQ1!"
+        else if r == "M2K"
+            spec := "CME_MINI:MES1!"
+        else if r == "BTC"
+            spec := "CME:ETH1!"
+        else if r == "ETH"
+            spec := "CME:BTC1!"
+        else if r == "MGC"
+            spec := "COMEX_MINI:SIL1!"
+        else if r == "SIL"
+            spec := "COMEX_MINI:MGC1!"
+        else if r == "GC"
+            spec := "COMEX:SI1!"
+        else if r == "SI"
+            spec := "COMEX:GC1!"
+        else if r == "NIFTY"
+            spec := "NSE:BANKNIFTY1!"
+        else if r == "BANKNIFTY"
+            spec := "NSE:NIFTY1!"
+    else if syminfo.type != "stock"
+        if str.contains(t, "EURUSD")
+            spec := p + "GBPUSD"
+        else if str.contains(t, "GBPUSD")
+            spec := p + "EURUSD"
+        else if str.contains(t, "NAS100")
+            spec := p + "US500," + p + "US30"
+        else if str.contains(t, "US100") or str.contains(t, "USTEC")
+            spec := p + "US500," + p + "US30"
+        else if str.contains(t, "US500")
+            spec := p + (array.from("FXCM", "ICMARKETS", "PEPPERSTONE", "CAPITALCOM", "EIGHTCAP", "VANTAGE", "BLACKBULL", "FPMARKETS").includes(syminfo.prefix) ? "US100," : "NAS100,") + p + "US30"
+        else if str.contains(t, "US30")
+            spec := p + (array.from("FXCM", "ICMARKETS", "PEPPERSTONE", "CAPITALCOM", "EIGHTCAP", "VANTAGE", "BLACKBULL", "FPMARKETS").includes(syminfo.prefix) ? "US100," : "NAS100,") + p + "US500"
+        else if str.contains(t, "XAUUSD")
+            spec := p + "XAGUSD"
+        else if str.contains(t, "XAGUSD")
+            spec := p + "XAUUSD"
+        else if str.contains(t, "GOLD")
+            spec := "COMEX:SI1!"
+        else if str.contains(t, "BTC")
+            spec := p + str.replace_all(t, "BTC", "ETH")
+        else if str.contains(t, "ETH")
+            spec := p + str.replace_all(t, "ETH", "BTC")
+        else if str.contains(t, "BANKNIFTY")
+            spec := p + "NIFTY"
+        else if str.contains(t, "NIFTY")
+            spec := p + "BANKNIFTY"
+    spec
+
+f_parse(string spec, int idx) =>
+    array<string> parts = spec == "" ? array.new<string>() : str.split(spec, ",")
+    string sym = ""
+    bool inv = false
+    if idx < parts.size()
+        string s = parts.get(idx)
+        inv := str.startswith(s, "!")
+        sym := inv ? str.substring(s, 1) : s
+    [sym, inv]
+
+f_req(string raw) =>
+    raw == "" ? "" : syminfo.type == "futures" ? ticker.modify(raw, session = syminfo.session, backadjustment = backadjustment.on) : raw
+
+bool manualMode = smtPairMode == "Manual"
+int nPairs = smtCorrType == "Dyad" ? 1 : 2
+string autoSpec = f_spec()
+
+[a1, ai1] = f_parse(autoSpec, 0)
+[a2, ai2] = f_parse(autoSpec, 1)
+[a3, ai3] = f_parse(autoSpec, 2)
+
+string sym1 = manualMode ? smtM1 : a1
+string sym2 = nPairs >= 2 ? (manualMode ? smtM2 : a2) : ""
+string sym3 = manualMode and nPairs >= 2 ? smtM3 : a3
+bool inv1 = manualMode ? smtMi1 : ai1
+bool inv2 = manualMode ? smtMi2 : ai2
+bool inv3 = manualMode ? smtMi3 : ai3
+
+bool on1 = smtAny and f_ok(sym1)
+bool on2 = on1 and f_ok(sym2) and f_name(sym2) != f_name(sym1)
+bool on3 = on2 and f_ok(sym3) and f_name(sym3) != f_name(sym1) and f_name(sym3) != f_name(sym2)
+
+string name1 = on1 ? f_name(sym1) : ""
+string name2 = on2 ? f_name(sym2) : ""
+string name3 = on3 ? f_name(sym3) : ""
+
+string req1 = on1 ? (manualMode ? sym1 : f_req(sym1)) : syminfo.tickerid
+string req2 = on2 ? (manualMode ? sym2 : f_req(sym2)) : syminfo.tickerid
+string req3 = on3 ? (manualMode ? sym3 : f_req(sym3)) : syminfo.tickerid
+
+float p1h = na
+float p1l = na
+float p1o = na
+float p1c = na
+if on1
+    [t1h, t1l, t1o, t1c] = request.security(req1, timeframe.period, [high, low, open, close], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    p1h := t1h
+    p1l := t1l
+    p1o := t1o
+    p1c := t1c
+float p2h = na
+float p2l = na
+float p2o = na
+float p2c = na
+if on2
+    [t2h, t2l, t2o, t2c] = request.security(req2, timeframe.period, [high, low, open, close], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    p2h := t2h
+    p2l := t2l
+    p2o := t2o
+    p2c := t2c
+float p3h = na
+float p3l = na
+float p3o = na
+float p3c = na
+if on3
+    [t3h, t3l, t3o, t3c] = request.security(req3, timeframe.period, [high, low, open, close], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    p3h := t3h
+    p3l := t3l
+    p3o := t3o
+    p3c := t3c
+
+float q1h = on1 ? p1h : na
+float q1l = on1 ? p1l : na
+float q1o = on1 ? p1o : na
+float q1c = on1 ? p1c : na
+float q2h = on2 ? p2h : na
+float q2l = on2 ? p2l : na
+float q2o = on2 ? p2o : na
+float q2c = on2 ? p2c : na
+float q3h = on3 ? p3h : na
+float q3l = on3 ? p3l : na
+float q3o = on3 ? p3o : na
+float q3c = on3 ? p3c : na
+
+//#endregion
+
+//#region [FUNCTIONS]
+
+tfLabel(string tf) =>
+    switch tf
+        '1'   => '1m'
+        '2'   => '2m'
+        '3'   => '3m'
+        '5'   => '5m'
+        '15'  => '15m'
+        '20'  => '20m'
+        '30'  => '30m'
+        '60'  => '1H'
+        '90'  => '90m'
+        '120' => '2H'
+        '180' => '3H'
+        '240' => '4H'
+        '360' => '6H'
+        '480' => '8H'
+        '720' => '12H'
+        '1D'  => '1D'
+        'D'   => '1D'
+        '2D'  => '2D'
+        '3D'  => '3D'
+        '1W'  => '1W'
+        'W'   => '1W'
+        '2W'  => '2W'
+        '3W'  => '3W'
+        '1M'  => '1M'
+        'M'   => '1M'
+        '2M'  => '2M'
+        '3M'  => '3M'
+        '6M'  => '6M'
+        '9M'  => '9M'
+        '12M' => '12M'
+        =>       tf + 'm'
+
+tfMins(string tf) =>
+    switch tf
+        '1D'  => 1440
+        'D'   => 1440
+        '2D'  => 2880
+        '3D'  => 4320
+        '1W'  => 10080
+        'W'   => 10080
+        '2W'  => 20160
+        '3W'  => 30240
+        '1M'  => 43200
+        'M'   => 43200
+        '2M'  => 86400
+        '3M'  => 129600
+        '6M'  => 259200
+        '9M'  => 388800
+        '12M' => 518400
+        =>       int(str.tonumber(tf))
+
+tablePosition(string vert, string horz) =>
+    switch vert + '-' + horz
+        'Top-Left'      => position.top_left
+        'Top-Center'    => position.top_center
+        'Top-Right'     => position.top_right
+        'Middle-Left'   => position.middle_left
+        'Middle-Center' => position.middle_center
+        'Middle-Right'  => position.middle_right
+        'Bottom-Left'   => position.bottom_left
+        'Bottom-Center' => position.bottom_center
+        'Bottom-Right'  => position.bottom_right
+        =>                 position.top_right
+
+lineStyleFromStr(string s) =>
+    switch s
+        'Solid'  => line.style_solid
+        'Dashed' => line.style_dashed
+        'Dotted' => line.style_dotted
+        =>          line.style_dashed
+
+textSize(string s) =>
+    switch s
+        'Tiny'   => size.tiny
+        'Small'  => size.small
+        'Normal' => size.normal
+        'Large'  => size.large
+        =>          size.huge
+
+directionalLabel(int xBar, float yPrice, string txt, bool bullish) =>
+    label.new(xBar, yPrice, text = txt, xloc = xloc.bar_index, yloc = yloc.price, style = bullish ? label.style_label_up : label.style_label_down, color = na, textcolor = c2c3c4Color, size = textSize(labelSize), text_font_family = gFont, text_formatting = text.format_bold)
+
+eqLineColor() => showEQ ? eqColor : noColor
+
+pad2(int v) =>
+    v < 10 ? '0' + str.tostring(v) : str.tostring(v)
+
+formatRemaining(int ms, bool forceHours) =>
+    totalSec = int(math.max(ms, 0) / 1000)
+    dd = int(totalSec / 86400)
+    hh = int((totalSec % 86400) / 3600)
+    mm = int((totalSec % 3600) / 60)
+    ss = int(totalSec % 60)
+    if forceHours and dd > 0
+        str.tostring(dd) + 'D ' + pad2(hh) + ':' + pad2(mm) + ':' + pad2(ss)
+    else if forceHours
+        pad2(hh) + ':' + pad2(mm) + ':' + pad2(ss)
+    else
+        pad2(mm) + ':' + pad2(ss)
+
+f_bar(float frac, int n) =>
+    int filled = int(math.round(math.max(0.0, math.min(1.0, nz(frac))) * n))
+    string out = ""
+    for i = 0 to n - 1
+        out := out + (i < filled ? '▰' : '▱')
+    out
+
+drawSweepLine(int fromBar, float fromPrice, int toBar) =>
+    if showSweep
+        ln = line.new(fromBar, fromPrice, toBar, fromPrice, color = sweepColor, style = lineStyleFromStr(sweepStyle), width = sweepWidth)
+        c1SweepLines.push(ln)
+        while c1SweepLines.size() > sweepHistory
+            line.delete(c1SweepLines.shift())
+
+newLHLine(float price) =>
+    line.new(bar_index, price, bar_index, price, xloc.bar_index, extend.none, lhColor, lineStyleFromStr(lhStyle), lhWidth)
+
+updateLHLine(line ln, float price) =>
+    line.set_xy1(ln, line.get_x1(ln), price)
+    line.set_xy2(ln, bar_index, price)
+    line.set_color(ln, lhColor)
+    line.set_style(ln, lineStyleFromStr(lhStyle))
+    line.set_width(ln, lhWidth)
+
+// ---------------- AUTO TF ALIGNMENT (auto mode only) ----------------
+// Edit these three functions to change the alignment.
+autoHTF() =>
+    int  s  = timeframe.in_seconds()
+    bool w1 = timeframe.isweekly and timeframe.multiplier == 1
+    bool w2 = timeframe.isweekly and timeframe.multiplier == 2
+    bool w3 = timeframe.isweekly and timeframe.multiplier == 3
+    bool m1 = timeframe.ismonthly and timeframe.multiplier == 1
+    s == 60    ? '15'  :
+     s == 120   ? '20'  :
+     s == 180   ? '30'  :
+     s == 300   ? '60'  :
+     s == 900   ? '240' :
+     s == 1800  ? '360' :
+     s == 3600  ? '1D'  :
+     s == 7200  ? '2D'  :
+     s == 10800 ? '3D'  :
+     s == 14400 ? '1W'  :
+     s == 28800 ? '2W'  :
+     s == 43200 ? '3W'  :
+     s == 86400 ? '1M'  :
+     w1         ? '3M'  :
+     w2         ? '6M'  :
+     w3         ? '9M'  :
+     m1         ? '12M' :
+     s < 3600   ? '60'  : '1D'
+
+chartSupported() =>
+    int  s  = timeframe.in_seconds()
+    bool w  = timeframe.isweekly and (timeframe.multiplier == 1 or timeframe.multiplier == 2 or timeframe.multiplier == 3)
+    bool m1 = timeframe.ismonthly and timeframe.multiplier == 1
+    array.from(60, 120, 180, 300, 900, 1800, 3600, 7200, 10800, 14400, 28800, 43200, 86400).includes(s) or w or m1
+
+// Returns [profile TF (HTF2, above the model TF), lower TF (HTF3, below the model TF)].
+// Overlay order on screen: lower | model (autoHTF) | profile.   5m chart: 30m | 1H | 4H.   15m chart: 1H | 4H | 1D.
+getExtraHTFs() =>
+    int s = timeframe.in_seconds()
+    string tf2 = na
+    string tf3 = na
+    if s == 60
+        tf2 := '60'
+        tf3 := '5'
+    else if s == 120
+        tf2 := '60'
+        tf3 := '5'
+    else if s == 180
+        tf2 := '240'
+        tf3 := '15'
+    else if s == 300
+        tf2 := '240'
+        tf3 := '30'
+    else if s == 900
+        tf2 := '1D'
+        tf3 := '60'
+    else if s == 1800
+        tf2 := '1D'
+        tf3 := '240'
+    else if s == 3600
+        tf2 := '1W'
+        tf3 := '240'
+    else if s == 7200 or s == 10800
+        tf2 := '1W'
+        tf3 := '240'
+    else if s == 14400
+        tf2 := '1M'
+        tf3 := '1D'
+    else if s == 28800 or s == 43200
+        tf2 := '1M'
+        tf3 := '1D'
+    else if s == 86400
+        tf2 := '3M'
+        tf3 := '1W'
+    [tf2, tf3]
+
+// ---------------- SESSION ALIGNMENT (CFD / forex / index feeds -> futures-style 4H) ----------------
+// TradingView builds a symbol's 4H candles from that symbol's own session (CFD: 17,21,1,5,9,13 NY; futures: 18,22,2,6,10,14 NY).
+// For aligned symbols the 2H/3H/4H/6H/8H/12H candles are built from chart bars, anchored at cfdAnchor (NY time).
+string alignTz = 'America/New_York'
+bool alignOn = (cfdAlignMode == 'Always' or (cfdAlignMode == 'Auto' and (syminfo.type == 'cfd' or syminfo.type == 'forex' or syminfo.type == 'index') and syminfo.prefix != 'NSE' and syminfo.prefix != 'BSE')) and timeframe.isintraday and timeframe.in_seconds() <= 3600
+
+// hours of an alignable TF (2H,3H,4H,6H,8H,12H), else 0
+f_alignHrs(string tf) =>
+    int s = timeframe.in_seconds(tf)
+    int h = int(s / 3600)
+    alignOn and s >= 7200 and s <= 43200 and s % 3600 == 0 and 24 % h == 0 ? h : 0
+
+// open time of the anchored bucket the current bar belongs to
+f_bucketOpen(int hrs) =>
+    int sinceA = ((hour(time, alignTz) - cfdAnchor) % hrs + hrs) % hrs
+    time - sinceA * 3600000 - minute(time, alignTz) * 60000 - second(time, alignTz) * 1000
+
+// Manual HTF aggregator. Outputs, in the same order as the request.security bundles:
+// [high0, low0, close0, high1, low1, hasBear, hasBull, bearBot, bearTop, bullBot, bullTop, tCur, tPrev2, closeEvt]
+// FVG data is emitted on the first bar of the NEW period, based on the candle that just closed.
+// Must be called on every bar (unconditionally) because it keeps state.
+f_manBundle(int hrs) =>
+    var int   perOpen = na
+    var float cH  = na
+    var float cL  = na
+    var float cC  = na
+    var int   cT  = na
+    var float pH  = na
+    var float pL  = na
+    var int   pT  = na
+    var float ppH = na
+    var float ppL = na
+    var int   ppT = na
+    bool  hasBear = false
+    bool  hasBull = false
+    float bearBot = na
+    float bearTop = na
+    float bullBot = na
+    float bullTop = na
+    int   tCur    = na
+    int   tPrev2  = na
+    float clEvt   = na
+    if hrs > 0
+        int op = f_bucketOpen(hrs)
+        if na(perOpen) or op != perOpen
+            if not na(cH) and not na(ppH)
+                if cH < ppL
+                    hasBear := true
+                    bearBot := cH
+                    bearTop := ppL
+                if cL > ppH
+                    hasBull := true
+                    bullBot := ppH
+                    bullTop := cL
+                tCur   := cT
+                tPrev2 := ppT
+                clEvt  := cC
+            ppH := pH
+            ppL := pL
+            ppT := pT
+            pH  := cH
+            pL  := cL
+            pT  := cT
+            cH  := high
+            cL  := low
+            cC  := close
+            cT  := op
+            perOpen := op
+        else
+            cH := math.max(cH, high)
+            cL := math.min(cL, low)
+            cC := close
+    [cH, cL, cC, pH, pL, hasBear, hasBull, bearBot, bearTop, bullBot, bullTop, tCur, tPrev2, clEvt]
+
+f_hiN(float a, float b) =>
+    na(b) ? a : na(a) ? b : math.max(a, b)
+
+f_loN(float a, float b) =>
+    na(b) ? a : na(a) ? b : math.min(a, b)
+
+method delete(HtfCandle c) =>
+    box.delete(c.body)
+    line.delete(c.wickUp)
+    line.delete(c.wickDown)
+    line.delete(c.eqLine)
+    line.delete(c.sweepLine)
+    if not na(c.timeLbl)
+        label.delete(c.timeLbl)
+
+method update(HtfCandle c, float curH, float curL, float curC, int curBar) =>
+    if curH > c.h
+        c.h    := curH
+        c.hBar := curBar
+    if curL < c.l
+        c.l    := curL
+        c.lBar := curBar
+    c.c := curC
+    c.p1h := f_hiN(c.p1h, q1h)
+    c.p1l := f_loN(c.p1l, q1l)
+    c.p2h := f_hiN(c.p2h, q2h)
+    c.p2l := f_loN(c.p2l, q2l)
+    c.p3h := f_hiN(c.p3h, q3h)
+    c.p3l := f_loN(c.p3l, q3l)
+    c.p1c := q1c
+    c.p2c := q2c
+    c.p3c := q3c
+    c
+
+// Drawing objects are created lazily (only for the candles on screen on the last bar)
+method draw(HtfCandle c, int leftBar, string tf, bool live) =>
+    bool  isBull = c.c >= c.o
+    int   midX   = leftBar + candleHalf
+    float eq     = (c.h + c.l) / 2
+    float bTop   = math.max(c.o, c.c)
+    float bBot   = math.min(c.o, c.c)
+    color wCol   = isBull ? wickBull : wickBear
+
+    if na(c.body)
+        c.body     := box.new(leftBar, bTop, leftBar + candleW, bBot, border_color = isBull ? borderBull : borderBear, border_width = 1)
+        c.wickUp   := line.new(midX, c.h, midX, bTop, color = wCol)
+        c.wickDown := line.new(midX, c.l, midX, bBot, color = wCol)
+        c.eqLine   := line.new(midX, eq, midX, eq, color = eqLineColor())
+
+    box.set_left(c.body, leftBar)
+    box.set_right(c.body, leftBar + candleW)
+    box.set_top(c.body, bTop)
+    box.set_bottom(c.body, bBot)
+    box.set_bgcolor(c.body, isBull ? bullBody : bearBody)
+    box.set_border_color(c.body, isBull ? borderBull : borderBear)
+    line.set_xy1(c.wickUp, midX, c.h)
+    line.set_xy2(c.wickUp, midX, bTop)
+    line.set_color(c.wickUp, wCol)
+    line.set_xy1(c.wickDown, midX, c.l)
+    line.set_xy2(c.wickDown, midX, bBot)
+    line.set_color(c.wickDown, wCol)
+    line.set_xy1(c.eqLine, midX, eq)
+    line.set_xy2(c.eqLine, midX, eq)
+    line.set_color(c.eqLine, eqLineColor())
+    line.set_style(c.eqLine, lineStyleFromStr(eqStyle))
+    line.set_width(c.eqLine, eqWidth)
+    c.midX := midX
+
+    if showHtfStamps and not live
+        string timeText = ""
+        if tf == "" or timeframe.in_seconds(tf) >= 86400
+            timeText := str.upper(str.format_time(c.openTime + 43200000, "EEE", "America/New_York"))
+        else
+            // compact stamp: hour number for 1H-12H candles (3, 4, 11), minute number for sub-hour candles (0, 30 / 0, 15, 30, 45)
+            timeText := str.format_time(c.openTime, timeframe.in_seconds(tf) >= 3600 ? "H" : "m", "America/New_York")
+        if na(c.timeLbl)
+            c.timeLbl := label.new(midX, (c.o + c.c) / 2, timeText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_center, color = na, textcolor = htfInfoColor, size = size.tiny, text_font_family = gFont)
+        else
+            label.set_xy(c.timeLbl, midX, (c.o + c.c) / 2)
+            label.set_text(c.timeLbl, timeText)
+            label.set_textcolor(c.timeLbl, htfInfoColor)
+    else if not na(c.timeLbl)
+        label.delete(c.timeLbl)
+        c.timeLbl := na
+    c
+
+newHtfCandle() =>
+    HtfCandle.new(open, high, low, close, bar_index, bar_index, na, na, na, na, na, openTime = time, p1h = q1h, p1l = q1l, p2h = q2h, p2l = q2l, p3h = q3h, p3l = q3l, p1o = q1o, p1c = q1c, p2o = q2o, p2c = q2c, p3o = q3o, p3c = q3c)
+
+manageExtraHTF(array<HtfCandle> candles, bool changed, int maxCount) =>
+    if changed
+        candles.unshift(newHtfCandle())
+        while candles.size() > maxCount
+            candles.pop().delete()
+    else if candles.size() > 0
+        candles.set(0, candles.first().update(high, low, close, bar_index))
+    candles
+
+// ---------------- DECK OVERLAY FEATURES (FVG, SMT, C1-C2-C3) ----------------
+f_ovClear() =>
+    while ovBoxes.size() > 0
+        box.delete(ovBoxes.pop())
+    while ovLines.size() > 0
+        line.delete(ovLines.pop())
+    while ovLabels.size() > 0
+        label.delete(ovLabels.pop())
+    0
+
+// Overlay SMT between candle i (newer) and i+1 (previous): exactly one market taking the previous high/low = SMT
+f_ovSmt(array<HtfCandle> cs, int i) =>
+    HtfCandle c  = cs.get(i)
+    HtfCandle pv = cs.get(i + 1)
+    bool cHi = c.h > pv.h
+    bool cLo = c.l < pv.l
+    bool bear = false
+    bool bull = false
+    string bn = ""
+    string un = ""
+    if on1 and not na(c.p1h) and not na(pv.p1h) and not na(c.p1l) and not na(pv.p1l)
+        bool pHi = inv1 ? c.p1l < pv.p1l : c.p1h > pv.p1h
+        bool pLo = inv1 ? c.p1h > pv.p1h : c.p1l < pv.p1l
+        if cHi != pHi
+            bear := true
+            bn := bn == "" ? name1 : bn + "/" + name1
+        if cLo != pLo
+            bull := true
+            un := un == "" ? name1 : un + "/" + name1
+    if on2 and not na(c.p2h) and not na(pv.p2h) and not na(c.p2l) and not na(pv.p2l)
+        bool pHi = inv2 ? c.p2l < pv.p2l : c.p2h > pv.p2h
+        bool pLo = inv2 ? c.p2h > pv.p2h : c.p2l < pv.p2l
+        if cHi != pHi
+            bear := true
+            bn := bn == "" ? name2 : bn + "/" + name2
+        if cLo != pLo
+            bull := true
+            un := un == "" ? name2 : un + "/" + name2
+    if on3 and not na(c.p3h) and not na(pv.p3h) and not na(c.p3l) and not na(pv.p3l)
+        bool pHi = inv3 ? c.p3l < pv.p3l : c.p3h > pv.p3h
+        bool pLo = inv3 ? c.p3h > pv.p3h : c.p3l < pv.p3l
+        if cHi != pHi
+            bear := true
+            bn := bn == "" ? name3 : bn + "/" + name3
+        if cLo != pLo
+            bull := true
+            un := un == "" ? name3 : un + "/" + name3
+    [bear, bull, bn, un]
+
+// An overlay SMT dies once a newer candle takes its endpoint
+f_ovInvalid(array<HtfCandle> cs, int i, bool bull) =>
+    bool dead = false
+    if i > 0
+        HtfCandle c = cs.get(i)
+        float lvl = bull ? c.l : c.h
+        for k = 0 to i - 1
+            HtfCandle nw = cs.get(k)
+            if bull ? nw.l < lvl : nw.h > lvl
+                dead := true
+                break
+    dead
+
+f_pH(HtfCandle c, int p) =>
+    p == 1 ? c.p1h : p == 2 ? c.p2h : c.p3h
+
+f_pL(HtfCandle c, int p) =>
+    p == 1 ? c.p1l : p == 2 ? c.p2l : c.p3l
+
+// Multi-candle SMT of candle i vs the previous lb candles. Anchor = the candle holding the swing (i+1 = previous candle, up to i+lb).
+// For every k (growing lookback) the range high/low of candles i+1..k is compared for this asset and each pair:
+// exactly one of them taking the range extreme = SMT. The farthest diverging k wins; the anchor is the candle holding that range extreme.
+// Returns [bear, bull, bearAnchorIdx, bullAnchorIdx, bearNames, bullNames]
+f_ovSmtLb(array<HtfCandle> cs, int i, int lb) =>
+    HtfCandle c = cs.get(i)
+    int n = cs.size()
+    int kMax = math.min(i + lb, n - 1)
+    bool bear = false
+    bool bull = false
+    int bearIdx = -1
+    int bullIdx = -1
+    string bn = ""
+    string un = ""
+    if kMax >= i + 1
+        for p = 1 to 3
+            bool   pOn  = p == 1 ? on1 : p == 2 ? on2 : on3
+            bool   pInv = p == 1 ? inv1 : p == 2 ? inv2 : inv3
+            string pNm  = p == 1 ? name1 : p == 2 ? name2 : name3
+            if pOn and not na(f_pH(c, p)) and not na(f_pL(c, p))
+                float oH  = na
+                float oL  = na
+                int   oHi = -1
+                int   oLi = -1
+                float rA  = na   // pair ref for the HIGH test (inverse pair: lowest low)
+                float rB  = na   // pair ref for the LOW test  (inverse pair: highest high)
+                int   fHi = -1
+                int   fLo = -1
+                for k = i + 1 to kMax
+                    HtfCandle x = cs.get(k)
+                    float xh = f_pH(x, p)
+                    float xl = f_pL(x, p)
+                    if na(xh) or na(xl)
+                        break
+                    if na(oH) or x.h > oH
+                        oH := x.h
+                        oHi := k
+                    if na(oL) or x.l < oL
+                        oL := x.l
+                        oLi := k
+                    rA := na(rA) ? (pInv ? xl : xh) : (pInv ? math.min(rA, xl) : math.max(rA, xh))
+                    rB := na(rB) ? (pInv ? xh : xl) : (pInv ? math.max(rB, xh) : math.min(rB, xl))
+                    if k >= i + 1
+                        bool ownHiT = c.h > oH
+                        bool prHiT  = pInv ? f_pL(c, p) < rA : f_pH(c, p) > rA
+                        if ownHiT != prHiT and oHi >= i + 1
+                            fHi := oHi
+                        bool ownLoT = c.l < oL
+                        bool prLoT  = pInv ? f_pH(c, p) > rB : f_pL(c, p) < rB
+                        if ownLoT != prLoT and oLi >= i + 1
+                            fLo := oLi
+                if fHi >= 0
+                    bear := true
+                    bearIdx := math.max(bearIdx, fHi)
+                    bn := bn == "" ? pNm : bn + "/" + pNm
+                if fLo >= 0
+                    bull := true
+                    bullIdx := math.max(bullIdx, fLo)
+                    un := un == "" ? pNm : un + "/" + pNm
+    [bear, bull, bearIdx, bullIdx, bn, un]
+
+f_ovPad(HtfCandle c) =>
+    math.max((c.h - c.l) * 0.08, syminfo.mintick * 10)
+
+// ---------------- PSP + 2-STAGE SMT ----------------
+// PSP: this candle closed a different colour than a correlated asset's same candle (inverse pairs flip).
+// CLOSED candles only (index >= 1): the live candle (index 0) has no PSP until it closes.
+f_ovPsp(array<HtfCandle> cs, int i) =>
+    HtfCandle c = cs.get(i)
+    bool yes = false
+    string nm = ""
+    if i >= 1 and c.c != c.o
+        bool ownUp = c.c > c.o
+        if on1 and not na(c.p1o) and not na(c.p1c) and c.p1c != c.p1o
+            bool pUp = inv1 ? c.p1c < c.p1o : c.p1c > c.p1o
+            if pUp != ownUp
+                yes := true
+                nm := nm == "" ? name1 : nm + "/" + name1
+        if on2 and not na(c.p2o) and not na(c.p2c) and c.p2c != c.p2o
+            bool pUp = inv2 ? c.p2c < c.p2o : c.p2c > c.p2o
+            if pUp != ownUp
+                yes := true
+                nm := nm == "" ? name2 : nm + "/" + name2
+        if on3 and not na(c.p3o) and not na(c.p3c) and c.p3c != c.p3o
+            bool pUp = inv3 ? c.p3c < c.p3o : c.p3c > c.p3o
+            if pUp != ownUp
+                yes := true
+                nm := nm == "" ? name3 : nm + "/" + name3
+    [yes, nm]
+
+// Aligned-TF cracks: candles of the next lower deck, from the C2 candle's open onwards.
+//   kind 0 (HTF1 model deck)   -> aligned deck = HTF3 (lower TF)
+//   kind 1 (HTF2 profile deck) -> aligned deck = HTF1 (model TF)
+//   kind 2 (HTF3 lower deck)   -> none
+// SMT = candle-to-candle SMT on that deck in the formation direction. PSP is read from CLOSED candles only (index >= 1).
+// Returns [alignedSmt, alignedPsp]
+f_alignedCracks(int kind, int fromTime, bool bull) =>
+    bool smt = false
+    bool psp = false
+    array<HtfCandle> al = array.new<HtfCandle>()
+    if kind == 0
+        al := htf3Candles
+    else if kind == 1
+        al := htfCandles
+    int n = al.size()
+    if n > 1
+        for i = 0 to n - 2
+            HtfCandle c = al.get(i)
+            if c.openTime >= fromTime
+                [bD, uD, bN, uN] = f_ovSmt(al, i)
+                if (bull ? uD : bD) and not f_ovInvalid(al, i, bull)
+                    smt := true
+                if i >= 1
+                    [pY, pN] = f_ovPsp(al, i)
+                    if pY
+                        psp := true
+    [smt, psp]
+
+// Grades a formation. iC2 = index of the C2 candle in cs (C1 is iC2+1). bull = bullish formation.
+// kind: 0 = HTF1 deck (the chart-TF SMT also counts as an aligned stage), 1 = HTF2 profile deck, 2 = HTF3 lower deck.
+// PSP is only ever read from CLOSED candles: C1, or C2 once it has closed (iC2 >= 1). A live C2 can never carry a PSP.
+// Cracks (stages): SMT on C2 | SMT on C1 | PSP on C1 or closed C2 | aligned-TF SMT | aligned-TF closed PSP.
+// 2-stage = at least two cracks, at least one of them an SMT. C1 PSP + C2 SMT is a valid 2-stage (C2 needs no PSP of its own).
+// Returns [pspC1, pspC2, smtC2, smtC1, ltfSmt, twoStage, pspNames, smtNames, alignedPsp]
+f_ovGrade(array<HtfCandle> cs, int iC2, bool bull, int kind) =>
+    bool pspC1 = false
+    bool pspC2 = false
+    bool smtC2 = false
+    bool smtC1 = false
+    bool ltf = false
+    bool alP = false
+    bool two = false
+    string pNm = ""
+    string sNm = ""
+    int n = cs.size()
+    if psEnable and smtAny and iC2 >= 0 and iC2 + 1 <= n - 1
+        [y2, n2] = f_ovPsp(cs, iC2)
+        [y1, n1] = f_ovPsp(cs, iC2 + 1)
+        pspC2 := y2
+        pspC1 := y1
+        pNm := y2 ? n2 : n1
+        [bD, uD, bN, uN] = f_ovSmt(cs, iC2)
+        smtC2 := (bull ? uD : bD) and not f_ovInvalid(cs, iC2, bull)
+        sNm := bull ? uN : bN
+        if iC2 + 2 <= n - 1
+            [bD1, uD1, bN1, uN1] = f_ovSmt(cs, iC2 + 1)
+            smtC1 := (bull ? uD1 : bD1) and not f_ovInvalid(cs, iC2 + 1, bull)
+            if sNm == ""
+                sNm := bull ? uN1 : bN1
+        int fromT = cs.get(iC2).openTime
+        int refT = nz(bull ? lastSmtLoTime : lastSmtHiTime, 0)
+        ltf := kind == 0 and iC2 <= 1 and refT >= fromT
+        [aS, aP] = f_alignedCracks(kind, fromT, bull)
+        ltf := ltf or aS
+        alP := aP
+        int cnt = (smtC2 ? 1 : 0) + (smtC1 ? 1 : 0) + ((pspC1 or pspC2) ? 1 : 0) + (ltf ? 1 : 0) + (alP ? 1 : 0)
+        two := cnt >= 2 and (smtC2 or smtC1 or ltf)
+    [pspC1, pspC2, smtC2, smtC1, ltf, two, pNm, sNm, alP]
+
+f_psPass(bool pspOn, bool smtOn, bool two) =>
+    not psEnable or psFilter == 'Off' or (psFilter == 'PSP' ? pspOn : psFilter == 'SMT' ? smtOn : psFilter == 'PSP or SMT' ? (pspOn or smtOn) : two)
+
+f_psTag(bool psp, bool smt, bool two) =>
+    psEnable and psTags ? (psp ? '\n+PSP' : '') + (smt ? '\n+SMT' : '') + (two ? '\n★' : '') : ''
+
+f_psTip(string pn, string sn, bool two) =>
+    string t = ''
+    if pn != ''
+        t := 'PSP: ' + pn
+    if sn != ''
+        t := (t == '' ? '' : t + ' · ') + 'SMT: ' + sn
+    if two
+        t := t + (t == '' ? '' : ' · ') + '2-stage'
+    t
+
+f_twoTxt(bool s2, bool s1, bool p, bool l, bool ap) =>
+    string t = ''
+    if s2
+        t := 'SMT'
+    if s1
+        t := t == '' ? 'SMT' : t + '+SMT'
+    if p
+        t := t == '' ? 'PSP' : t + '+PSP'
+    if l
+        t := t == '' ? 'LTF' : t + '+LTF'
+    if ap
+        t := t == '' ? 'aPSP' : t + '+aPSP'
+    t
+
+// Returns [topLaneUsed, bottomLaneUsed] so the deck info label can be lifted clear of marks
+// ---------------- C2 VALIDATION (LTF CISD on the aligned TF) ----------------
+var array<int>   vaT = array.new<int>()
+var array<float> vaO = array.new<float>()
+var array<float> vaH = array.new<float>()
+var array<float> vaL = array.new<float>()
+var array<float> vaC = array.new<float>()
+
+// Has a CISD confirmed on the validation-TF candles for a C2 whose extreme happened at extTime?
+// Level = open of the first candle of the counter-run into the extreme candle; a later validation-TF candle CLOSING beyond it confirms.
+f_valCisd(bool bull, int extTime) =>
+    bool ok = false
+    int n = vaT.size()
+    if n > 2 and not na(extTime)
+        int e = -1
+        for k = n - 1 to 0
+            if vaT.get(k) <= extTime
+                e := k
+                break
+        if e >= 0 and e < n - 1
+            int   bias  = bull ? -1 : 1
+            float lvl   = na
+            bool  found = false
+            for k = e to 0
+                float vo = vaO.get(k)
+                float vc = vaC.get(k)
+                int att = vc > vo ? 1 : vc < vo ? -1 : 0
+                if att != 0
+                    if not found
+                        if att == bias
+                            found := true
+                            lvl := vo
+                    else
+                        if att != bias
+                            break
+                        lvl := vo
+            if not na(lvl)
+                for k = e + 1 to n - 1
+                    if bull ? vaC.get(k) > lvl : vaC.get(k) < lvl
+                        ok := true
+                        break
+    ok
+
+// Collects one deck SMT candidate (a = older candle, b = newer candle)
+f_ovCand(array<HtfCandle> cs, array<int> cA, array<int> cB, array<bool> cBull, array<bool> cLb, array<float> cPx, array<string> cNm, int a, int b, bool bull, bool isLb, string nm) =>
+    HtfCandle x = cs.get(a)
+    HtfCandle y = cs.get(b)
+    if not na(x.midX) and not na(y.midX) and (not biasDeck or (bull ? allowBuy : allowSell)) and not f_ovInvalid(cs, b, bull)
+        cA.push(a)
+        cB.push(b)
+        cBull.push(bull)
+        cLb.push(isLb)
+        cPx.push(bull ? math.min(x.l, y.l) : math.max(x.h, y.h))
+        cNm.push(nm)
+    0
+
+drawOvFeatures(array<HtfCandle> cs, bool fvgOn, bool useCisd, bool bearCisdOk, bool bullCisdOk, int kind) =>
+    bool topUsed = false
+    bool botUsed = false
+    int n = cs.size()
+    if n > 0
+        if fvgOn and n > 2
+            for i = 0 to n - 3
+                HtfCandle c3 = cs.get(i)
+                HtfCandle c2 = cs.get(i + 1)
+                HtfCandle c1 = cs.get(i + 2)
+                if not na(c3.midX) and not na(c2.midX)
+                    int xl = c2.midX - candleHalf + candleW
+                    int xr = i == 0 ? c3.midX - candleHalf : c3.midX - candleHalf + candleW
+                    if showBullFvg and c3.l > c1.h and box.all.size() < 490
+                        ovBoxes.push(box.new(xl, c3.l, xr, c1.h, border_color = na, bgcolor = fvgBullColor))
+                    if showBearFvg and c3.h < c1.l and box.all.size() < 490
+                        ovBoxes.push(box.new(xl, c1.l, xr, c3.h, border_color = na, bgcolor = fvgBearColor))
+        if hxShow and smtAny and n > 1
+            array<int>    cA    = array.new<int>()
+            array<int>    cB    = array.new<int>()
+            array<bool>   cBull = array.new<bool>()
+            array<bool>   cLb   = array.new<bool>()
+            array<float>  cPx   = array.new<float>()
+            array<string> cNm   = array.new<string>()
+            for i = 0 to n - 2
+                if not hxLbOn or hxKeepClassic
+                    [sBear, sBull, bn, un] = f_ovSmt(cs, i)
+                    if sBear
+                        f_ovCand(cs, cA, cB, cBull, cLb, cPx, cNm, i + 1, i, false, false, bn)
+                    if sBull
+                        f_ovCand(cs, cA, cB, cBull, cLb, cPx, cNm, i + 1, i, true, false, un)
+                if hxLbOn
+                    [lbBear, lbBull, lbBi, lbUi, lbBn, lbUn] = f_ovSmtLb(cs, i, hxLb)
+                    if lbBear and (not hxKeepClassic or lbBi > i + 1)
+                        f_ovCand(cs, cA, cB, cBull, cLb, cPx, cNm, lbBi, i, false, true, lbBn)
+                    if lbBull and (not hxKeepClassic or lbUi > i + 1)
+                        f_ovCand(cs, cA, cB, cBull, cLb, cPx, cNm, lbUi, i, true, true, lbUn)
+            int m = cA.size()
+            if m > 0
+                // candidates are collected newest first, so a tie keeps the newest one
+                int bestBear = -1
+                int bestBull = -1
+                for k = 0 to m - 1
+                    if cBull.get(k)
+                        if bestBull < 0 or cPx.get(k) < cPx.get(math.max(bestBull, 0))
+                            bestBull := k
+                    else
+                        if bestBear < 0 or cPx.get(k) > cPx.get(math.max(bestBear, 0))
+                            bestBear := k
+                for k = 0 to m - 1
+                    if (not deckSmtExtreme or k == bestBear or k == bestBull) and line.all.size() < 490
+                        bool bull = cBull.get(k)
+                        HtfCandle a = cs.get(cA.get(k))
+                        HtfCandle b = cs.get(cB.get(k))
+                        int gap = cA.get(k) - cB.get(k)
+                        ovLines.push(line.new(a.midX, bull ? a.l : a.h, b.midX, bull ? b.l : b.h, color = bull ? ovSmtBull : ovSmtBear, style = gap > 1 ? lineStyleFromStr(hxLbStyle) : line.style_solid, width = 1))
+                        if ovSmtTag != 'Off' and label.all.size() < 490
+                            HtfCandle t = cLb.get(k) ? a : b
+                            float py = bull ? t.l - f_ovPad(t) * 0.3 : t.h + f_ovPad(t) * 0.3
+                            string txt = (ovSmtTag == 'Names' ? 'SMT ' + cNm.get(k) : 'SMT') + (gap > 1 ? ' ·' + str.tostring(gap) : '')
+                            if bull
+                                botUsed := true
+                            else
+                                topUsed := true
+                            ovLabels.push(label.new(t.midX, py, txt, xloc = xloc.bar_index, yloc = yloc.price, style = bull ? label.style_label_up : label.style_label_down, color = color.new(pnlBg, 12), textcolor = bull ? ovTagBull : ovTagBear, size = size.tiny, text_font_family = gFont, tooltip = (bull ? 'Bullish' : 'Bearish') + ' SMT · ' + cNm.get(k)))
+        if c123Show and n > 1
+            HtfCandle k0 = cs.get(0)
+            HtfCandle k1 = cs.get(1)
+            bool lvBear = k0.h > k1.h and k0.c < k1.h
+            bool lvBull = k0.l < k1.l and k0.c > k1.l
+            bool liveMark = lvBear or lvBull
+            // LIVE formation: current candle swept the previous one and is trading back inside.
+            // C2 shows 'C2?' until an LTF CISD confirms (HTF1 only), then 'C2'. PSP / SMT / 2-stage tags are appended.
+            if liveMark
+                bool tbL = lvBull and (not lvBear or k0.c >= k0.o)
+                bool cOk = kind == 1 ? (not biasNeedCisd or f_valCisd(tbL, time[bar_index - nz(tbL ? k0.lBar : k0.hBar, bar_index)])) : (not useCisd or (tbL ? bullCisdOk : bearCisdOk))
+                if not na(k0.midX) and not na(k1.midX) and label.all.size() < 490
+                    [lP1, lP2, lS2, lS1, lL, lTwo, lPn, lSn, lAp] = f_ovGrade(cs, 0, tbL, kind)
+                    color lCol = f_psPass(lP1 or lP2, lS2, lTwo) ? c123Color : color.new(c123Color, 65)
+                    string lTip = f_psTip(lPn, lSn, lTwo)
+                    float padA = f_ovPad(k1)
+                    float padB = f_ovPad(k0)
+                    if tbL
+                        botUsed := true
+                    if not tbL
+                        topUsed := true
+                    ovLabels.push(label.new(k1.midX, tbL ? k1.l - padA : k1.h + padA, 'C1' + f_psTag(lP1, lS1, false), xloc = xloc.bar_index, yloc = yloc.price, style = tbL ? label.style_label_up : label.style_label_down, color = na, textcolor = lCol, size = textSize(c123Size), text_font_family = gFont, text_formatting = text.format_bold, tooltip = lTip))
+                    ovLabels.push(label.new(k0.midX, tbL ? k0.l - padB : k0.h + padB, (cOk ? 'C2' : 'C2?') + f_psTag(lP2, lS2, lTwo), xloc = xloc.bar_index, yloc = yloc.price, style = tbL ? label.style_label_up : label.style_label_down, color = na, textcolor = lCol, size = textSize(c123Size), text_font_family = gFont, text_formatting = text.format_bold, tooltip = lTip))
+            // CLOSED formation (flagged when the C2 candle closed): C1 / C2 / C3
+            if not liveMark
+                int ti = -1
+                bool tb = false
+                for i = 1 to n - 1
+                    HtfCandle cc = cs.get(i)
+                    if cc.triggerBuy or cc.triggerSell
+                        ti := i
+                        tb := cc.triggerBuy
+                        break
+                if ti > 0
+                    HtfCandle c2x = cs.get(ti - 1)
+                    bool alive = true
+                    if ti - 1 > 0
+                        for k = 0 to ti - 2
+                            HtfCandle nw = cs.get(k)
+                            if tb ? nw.l < c2x.l : nw.h > c2x.h
+                                alive := false
+                                break
+                    bool valOkC = kind != 1 or not biasNeedCisd or f_valCisd(tb, time[bar_index - nz(tb ? c2x.lBar : c2x.hBar, bar_index)])
+                    if alive
+                        [cP1, cP2, cS2, cS1, cL, cTwo, cPn, cSn, cAp] = f_ovGrade(cs, ti - 1, tb, kind)
+                        color cCol = f_psPass(cP1 or cP2, cS2, cTwo) ? c123Color : color.new(c123Color, 65)
+                        string cTip = f_psTip(cPn, cSn, cTwo)
+                        for j = 0 to 2
+                            int idx = ti - j
+                            if idx >= 0 and (j < 2 or valOkC)
+                                HtfCandle cj = cs.get(idx)
+                                if not na(cj.midX) and label.all.size() < 490
+                                    float pad = f_ovPad(cj)
+                                    if tb
+                                        botUsed := true
+                                    if not tb
+                                        topUsed := true
+                                    string cTxt = j == 0 ? 'C1' + f_psTag(cP1, false, false) : j == 1 ? (valOkC ? 'C2' : 'C2?') + f_psTag(cP2, cS2, cTwo) : 'C3'
+                                    ovLabels.push(label.new(cj.midX, tb ? cj.l - pad : cj.h + pad, cTxt, xloc = xloc.bar_index, yloc = yloc.price, style = tb ? label.style_label_up : label.style_label_down, color = na, textcolor = cCol, size = textSize(c123Size), text_font_family = gFont, text_formatting = text.format_bold, tooltip = j == 2 ? '' : cTip))
+    [topUsed, botUsed]
+
+// Draws one deck (candles + overlay features + info label + sweep lines). Returns the info label.
+// Only htfCandleCount candles are drawn; extra candles stored for the SMT lookback stay hidden (midX = na).
+drawDeck(array<HtfCandle> cs, int startX, string tf, bool sweepOn, bool fvgOn, bool useCisd, bool bearOk, bool bullOk, label infoLbl, string mark, color infoCol, int kind) =>
+    int nAll = cs.size()
+    int n = math.min(nAll, htfCandleCount)
+    color lblCol = na(infoCol) ? htfInfoColor : infoCol
+    // hide candles that are stored only for the SMT lookback
+    if nAll > n
+        for i = n to nAll - 1
+            HtfCandle hc = cs.get(i)
+            if not na(hc.body)
+                hc.delete()
+                hc.body := na
+                hc.wickUp := na
+                hc.wickDown := na
+                hc.eqLine := na
+                hc.sweepLine := na
+                hc.timeLbl := na
+            hc.midX := na
+    for i = n - 1 to 0
+        cs.get(i).draw(startX + candleSpacing * (n - 1 - i), tf, i == 0)
+    [topUsed, botUsed] = drawOvFeatures(cs, fvgOn, useCisd, bearOk, bullOk, kind)
+    label lb = infoLbl
+    if showHtfTf or showHtfTimer
+        float gHigh = cs.get(0).h
+        float gLow  = cs.get(0).l
+        for i = 1 to n - 1
+            gHigh := math.max(gHigh, cs.get(i).h)
+            gLow  := math.min(gLow, cs.get(i).l)
+        if topUsed
+            gHigh += (gHigh - gLow) * ovClearPct / 100.0
+        int centerX = int(math.round((cs.first().midX + cs.get(n - 1).midX) / 2))
+        array<string> parts = array.new<string>()
+        if showHtfTf
+            parts.push(mark + tfLabel(tf))
+        if showHtfTimer
+            int ahD = f_alignHrs(tf)
+            int tcl = ahD > 0 ? f_bucketOpen(ahD) + ahD * 3600000 : time_close(tf)
+            int remMs = tcl - (barstate.isrealtime ? timenow : time_close)
+            parts.push('(' + formatRemaining(remMs, tfMins(tf) >= 60) + ')')
+        string infoText = array.join(parts, '\n')
+        if na(lb)
+            lb := label.new(centerX, gHigh, infoText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_label_down, color = na, textcolor = lblCol, size = textSize(labelSize), text_font_family = gFont, text_formatting = text.format_bold)
+        else
+            label.set_xy(lb, centerX, gHigh)
+            label.set_text(lb, infoText)
+            label.set_textcolor(lb, lblCol)
+    else if not na(lb)
+        label.delete(lb)
+        lb := na
+    for i = n - 1 to 0
+        HtfCandle c = cs.get(i)
+        if i > 0
+            HtfCandle nextC = cs.get(i - 1)
+            line.set_x2(c.eqLine, nextC.midX)
+            if sweepOn and (c.triggerBuy or c.triggerSell)
+                float price = c.triggerBuy ? c.l : c.h
+                int sweepEndX = nextC.midX + 4
+                if na(c.sweepLine)
+                    c.sweepLine := line.new(c.midX, price, sweepEndX, price, color = sweepColor, style = lineStyleFromStr(sweepStyle), width = sweepWidth)
+                else
+                    line.set_xy1(c.sweepLine, c.midX, price)
+                    line.set_xy2(c.sweepLine, sweepEndX, price)
+                    line.set_color(c.sweepLine, sweepColor)
+                    line.set_style(c.sweepLine, lineStyleFromStr(sweepStyle))
+                    line.set_width(c.sweepLine, sweepWidth)
+    lb
+
+// ---------------- EARLY CISD ----------------
+drawEarlyCisd(bool isBull, float level, int idx, int confirmBar) =>
+    array<EarlyCisdRecord> target = isBull ? bullEarlyCisdRecords : bearEarlyCisdRecords
+    color clr = isBull ? earlyCisdBullColor : earlyCisdBearColor
+    if showEarlyCisd
+        ln = line.new(idx, level, confirmBar + cisdOffset, level, color = clr, style = lineStyleFromStr(earlyCisdStyle), width = earlyCisdWidth)
+        label lbl = na
+        target.push(EarlyCisdRecord.new(ln, lbl, confirmBar))
+    if showAlerts and showEarlyCisdAlerts
+        alert((isBull ? 'Bullish' : 'Bearish') + ' Early CISD confirmed on ' + syminfo.ticker, alert.freq_once_per_bar)
+
+pruneEarlyCisd(array<EarlyCisdRecord> recs, int thresholdBar) =>
+    if not na(thresholdBar)
+        while recs.size() > 0 and recs.first().barIndex < thresholdBar
+            evicted = recs.shift()
+            line.delete(evicted.ln)
+            if not na(evicted.lbl)
+                label.delete(evicted.lbl)
+
+clearEarlyCisd(array<EarlyCisdRecord> recs) =>
+    while recs.size() > 0
+        evicted = recs.pop()
+        line.delete(evicted.ln)
+        if not na(evicted.lbl)
+            label.delete(evicted.lbl)
+
+consumeLastEarlyCisd(array<EarlyCisdRecord> recs) =>
+    if recs.size() > 0
+        evicted = recs.pop()
+        line.delete(evicted.ln)
+        if not na(evicted.lbl)
+            label.delete(evicted.lbl)
+
+// ---------------- PROJECTIONS ----------------
+parseFloats(string src) =>
+    var out = array.new<float>()
+    array.clear(out)
+    for part in str.split(str.replace_all(src, ' ', ''), ',')
+        v = str.tonumber(part)
+        if not na(v)
+            out.push(v)
+    out
+
+createStdDevProjections(C2Setup s, int confirmBar) =>
+    if showStdDev
+        devs = parseFloats(stdDevInput)
+        if devs.size() > 0
+            level0 = s.cisdLevel
+            level1 = s.extreme
+            if stdDevCalc != 'Wick'
+                for j = 0 to 50
+                    if s.isBull ? low[j] == s.extreme : high[j] == s.extreme
+                        level1 := s.isBull ? math.min(open[j], close[j]) : math.max(open[j], close[j])
+                        break
+            rightBar   = s.c2BarIndex
+            priceRange = s.isBull ? level0 - level1 : level1 - level0
+            lns        = array.new<line>()
+            lbs        = array.new<label>()
+            if showLabels
+                for dev in devs
+                    devPrice = s.isBull ? level0 - priceRange * dev : level0 + priceRange * dev
+                    lbs.push(label.new(rightBar, devPrice, str.tostring(dev), xloc = xloc.bar_index, style = label.style_label_center, color = na, textcolor = stdDevColor, size = textSize(labelSize), text_font_family = gFont))
+            s.stdDevData := StdDevData.new(lns, lbs)
+
+confirmCisd(C2Setup s, int confirmBar, bool live = true) =>
+    s.cisdConfirmed := true
+    if live
+        s.justConfirmed := true
+    s.cisdEndIndex := confirmBar
+    // the dashed early CISD hands over to the solid CISD
+    if s.isBull
+        clearEarlyCisd(bullEarlyCisdRecords)
+    else
+        clearEarlyCisd(bearEarlyCisdRecords)
+    clr      = s.isBull ? cisdBullColor : cisdBearColor
+    lnStyle  = s.isBull ? cisdBullStyle : cisdBearStyle
+    lnWidth  = s.isBull ? cisdBullWidth : cisdBearWidth
+    s.cisdLine := line.new(s.cisdIndex, s.cisdLevel, confirmBar + cisdOffset, s.cisdLevel, color = clr, style = lineStyleFromStr(lnStyle), width = lnWidth)
+    if showCisdLbl
+        s.cisdLabel := label.new(confirmBar + cisdOffset, s.cisdLevel, s.isBull ? '+CISD' : '-CISD', xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = clr, size = textSize(labelSize), text_font_family = gFont, text_formatting = text.format_bold)
+    createStdDevProjections(s, confirmBar)
+    if live and showAlerts and showCisdAlerts
+        alert((s.isBull ? 'Bullish' : 'Bearish') + ' CISD confirmed on ' + syminfo.ticker, alert.freq_once_per_bar)
+
+
+deleteSetupVisuals(C2Setup s) =>
+    if not na(s)
+        if not na(s.c2Lbl)
+            label.delete(s.c2Lbl)
+        if not na(s.c1Lbl)
+            label.delete(s.c1Lbl)
+        if not na(s.cisdLine)
+            line.delete(s.cisdLine)
+        if not na(s.cisdLabel)
+            label.delete(s.cisdLabel)
+        if not na(s.c3Box)
+            box.delete(s.c3Box)
+        if not na(s.c3Dash)
+            line.delete(s.c3Dash)
+        if not na(s.c3Lbl)
+            label.delete(s.c3Lbl)
+        if not na(s.c4Box)
+            box.delete(s.c4Box)
+        if not na(s.c4Dash)
+            line.delete(s.c4Dash)
+        if not na(s.c4Lbl)
+            label.delete(s.c4Lbl)
+        if not na(s.stdDevData)
+            if not na(s.stdDevData.lines)
+                for ln in s.stdDevData.lines
+                    line.delete(ln)
+            if not na(s.stdDevData.labels)
+                for lb in s.stdDevData.labels
+                    label.delete(lb)
+        if not na(s.icList)
+            for ic in s.icList
+                if not na(ic.ln)
+                    line.delete(ic.ln)
+                if not na(ic.dotLbl)
+                    label.delete(ic.dotLbl)
+                if not na(ic.txtLbl)
+                    label.delete(ic.txtLbl)
+                ic.ln := na
+                ic.dotLbl := na
+                ic.txtLbl := na
+                ic.taken := true
+
+// ---------------- CONTINUATION CISD REGISTRY ----------------
+f_icDelete(ICCisd ic) =>
+    if not na(ic.ln)
+        line.delete(ic.ln)
+    if not na(ic.dotLbl)
+        label.delete(ic.dotLbl)
+    if not na(ic.txtLbl)
+        label.delete(ic.txtLbl)
+    ic.ln := na
+    ic.dotLbl := na
+    ic.txtLbl := na
+    ic.taken := true
+    0
+
+// Continuation CISDs of one setup (owner = setup.createdBar)
+f_icPurgeOwner(int owner, bool isBull) =>
+    int n = ic_registry.size()
+    if n > 0
+        for i = n - 1 to 0
+            ICCisd ic = ic_registry.get(i)
+            if ic.owner == owner and ic.isBull == isBull
+                f_icDelete(ic)
+                ic_registry.remove(i)
+    0
+
+f_icPurgeSide(bool isBull) =>
+    int n = ic_registry.size()
+    if n > 0
+        for i = n - 1 to 0
+            ICCisd ic = ic_registry.get(i)
+            if ic.isBull == isBull
+                f_icDelete(ic)
+                ic_registry.remove(i)
+    0
+registerRecord(C2Setup s) =>
+    setupRecords.push(SetupRecord.new(s, bar_index))
+    while showHistory > 0 and setupRecords.size() > showHistory
+        evicted = setupRecords.shift()
+        evicted.setup.dead      := true
+        evicted.setup.phase     := 0
+        evicted.setup.icStopped := true
+        evicted.setup.icActive  := false
+        f_icPurgeOwner(evicted.setup.createdBar, evicted.setup.isBull)
+        deleteSetupVisuals(evicted.setup)
+    earliestVisibleBar = setupRecords.size() > 0 ? setupRecords.first().creationBar : na
+    pruneEarlyCisd(bullEarlyCisdRecords, earliestVisibleBar)
+    pruneEarlyCisd(bearEarlyCisdRecords, earliestVisibleBar)
+
+// ---------------- BIAS ENGINE: HTF candle profiling ----------------
+// Classifies a CLOSED candle k against the candle before it (pv = C1):
+//   +1 bull C2 (swept C1 low, closed back inside)   -1 bear C2 (swept C1 high, closed back inside)
+//   +2 closed above C1 high (bull expansion)         -2 closed below C1 low (bear expansion)
+//    9 swept both sides and closed inside (XC2 style, ambiguous)    0 inside bar / nothing
+f_cls(HtfCandle k, HtfCandle pv) =>
+    bool swH = k.h > pv.h
+    bool swL = k.l < pv.l
+    int r = 0
+    if swL and not swH and k.c > pv.l
+        r := 1
+    else if swH and not swL and k.c < pv.h
+        r := -1
+    else if k.c > pv.h
+        r := 2
+    else if k.c < pv.l
+        r := -2
+    else if swH and swL
+        r := 9
+    r
+
+// Profiles a deck. idx 0 is the live candle. The newest decisive candle wins; inside bars keep it; a later close through its
+// extreme cancels it. needClose = false lets a LIVE C2 (swept C1 and trading back inside) count as a provisional bias.
+// Returns [dir, phase, idx]: phase 0 none | 1 live C2? | 2 C3 phase | 3 C4 phase | 4 expansion | 5 continuation
+// idx = index (in cs) of the decisive candle (the C2 for phases 1 2 3 5), -1 when there is none.
+f_profile(array<HtfCandle> cs, bool needClose, bool valOn) =>
+    int dir = 0
+    int ph  = 0
+    int fi  = -1
+    int n   = cs.size()
+    if n >= 3
+        bool done = false
+        if not needClose
+            int r0 = f_cls(cs.get(0), cs.get(1))
+            if r0 == 1 or r0 == -1
+                dir  := r0
+                ph   := 1
+                fi   := 0
+                done := true
+        if not done
+            int maxI = math.min(n - 2, 4)
+            for i = 1 to maxI
+                int r = f_cls(cs.get(i), cs.get(i + 1))
+                if r == 9
+                    break
+                if r != 0
+                    int sg = r > 0 ? 1 : -1
+                    HtfCandle fc = cs.get(i)
+                    bool ok = true
+                    if i > 1
+                        for j = 1 to i - 1
+                            HtfCandle nw = cs.get(j)
+                            if sg > 0 ? nw.c < fc.l : nw.c > fc.h
+                                ok := false
+                                break
+                    // a C2 FAILS the moment any later candle (live one included) takes its extreme: logic restarts, no phase
+                    if ok and math.abs(r) == 1
+                        for j = 0 to i - 1
+                            HtfCandle fw = cs.get(j)
+                            if sg > 0 ? fw.l < fc.l : fw.h > fc.h
+                                ok := false
+                                break
+                    // a C2 only counts once the aligned-TF CISD confirmed it; until then there is no C3 / expansion phase
+                    bool waitC = false
+                    if ok and valOn and math.abs(r) == 1
+                        if not f_valCisd(sg > 0, time[bar_index - nz(sg > 0 ? fc.lBar : fc.hBar, bar_index)])
+                            ok := false
+                            waitC := true
+                    if ok
+                        dir := sg
+                        ph  := math.abs(r) == 1 ? (i == 1 ? 2 : i == 2 ? 3 : 5) : 4
+                        fi  := i
+                    else if waitC
+                        ph := 6
+                    break
+    [dir, ph, fi]
+
+// C2-type phases (a sweep + close back inside), as opposed to a plain expansion close
+f_isC2(int ph) =>
+    ph == 1 or ph == 2 or ph == 3 or ph == 5
+
+// Lecture rule: a reversal (C2) needs a 2-stage crack in correlation (SMT+PSP, PSP+SMT or SMT+SMT).
+// True when the C2 at index idx of this deck is a 2-stage. kind: 0 = HTF1 deck, 1 = HTF2 profile deck, 2 = HTF3 lower deck.
+f_twoOf(array<HtfCandle> cs, int idx, int dir, int kind) =>
+    [g1, g2, g3, g4, g5, tw, g7, g8, g9] = f_ovGrade(cs, idx, dir == 1, kind)
+    tw
+
+f_phTxt(int ph) =>
+    ph == 1 ? 'C2?' : ph == 2 ? 'C3 PHASE' : ph == 3 ? 'C4 PHASE' : ph == 4 ? 'EXPANSION' : ph == 5 ? 'CONTINUATION' : ph == 6 ? 'C2 · WAIT CISD' : 'NO PHASE'
+
+// Removes everything of one direction from the chart (model CISD, continuation CISDs, early CISD, live C2 setup). bullSide = remove the bullish ones.
+f_biasCleanup(bool bullSide) =>
+    f_icPurgeSide(bullSide)
+    array<EarlyCisdRecord> erec = bullSide ? bullEarlyCisdRecords : bearEarlyCisdRecords
+    while erec.size() > 0
+        EarlyCisdRecord er = erec.pop()
+        line.delete(er.ln)
+        label.delete(er.lbl)
+    C2Setup cs0 = bullSide ? buySetup : sellSetup
+    if not na(cs0) and not cs0.dead
+        deleteSetupVisuals(cs0)
+        cs0.dead      := true
+        cs0.phase     := 0
+        cs0.icStopped := true
+        cs0.icActive  := false
+    0
+
+// ---------------- HTF ENGINE ----------------
+string autoTf = autoHTF()
+bool   validTf = chartSupported()
+
+// ---- HTF1: single request fetches C2 data + FVG data in one shot ----
+// Returns: [high[0], low[0], close[0], high[1], low[1],
+//           fvgHasBear, fvgHasBull, fvgBearBot, fvgBearTop, fvgBullBot, fvgBullTop, fvgT1, fvgT2, fvgClose]
+f_htf1Bundle() =>
+    bool  hasBear = false
+    bool  hasBull = false
+    float bearBot = na
+    float bearTop = na
+    float bullBot = na
+    float bullTop = na
+    int   tCur    = na
+    int   tPrev2  = na
+    if barstate.isconfirmed
+        if not na(low[2]) and high < low[2]
+            hasBear := true
+            bearBot := high
+            bearTop := low[2]
+            tCur    := time
+            tPrev2  := time[2]
+        if not na(high[2]) and low > high[2]
+            hasBull := true
+            bullBot := high[2]
+            bullTop := low
+            tCur    := time
+            tPrev2  := time[2]
+    [high[0], low[0], close[0], high[1], low[1], hasBear, hasBull, bearBot, bearTop, bullBot, bullTop, tCur, tPrev2, close]
+
+// Native request (used on futures / non-aligned TFs) and manual session-anchored build (used on aligned CFD / forex / index feeds).
+int  alignHrs1 = f_alignHrs(autoTf)
+bool man1      = alignHrs1 > 0
+[_s1H, _s1L, _s1C, _s1PH, _s1PL, _s1Bear, _s1Bull, _s1BearBot, _s1BearTop, _s1BullBot, _s1BullTop, _s1T1, _s1T2, _s1Close] = request.security(syminfo.tickerid, autoTf, f_htf1Bundle(), lookahead = barmerge.lookahead_on)
+[_m1H, _m1L, _m1C, _m1PH, _m1PL, _m1Bear, _m1Bull, _m1BearBot, _m1BearTop, _m1BullBot, _m1BullTop, _m1T1, _m1T2, _m1Close] = f_manBundle(alignHrs1)
+
+float currentH   = man1 ? _m1H : _s1H
+float currentL   = man1 ? _m1L : _s1L
+float currentC   = man1 ? _m1C : _s1C
+float prevH1     = man1 ? _m1PH : _s1PH
+float prevL1     = man1 ? _m1PL : _s1PL
+bool  _f1Bear    = man1 ? _m1Bear : _s1Bear
+bool  _f1Bull    = man1 ? _m1Bull : _s1Bull
+float _f1BearBot = man1 ? _m1BearBot : _s1BearBot
+float _f1BearTop = man1 ? _m1BearTop : _s1BearTop
+float _f1BullBot = man1 ? _m1BullBot : _s1BullBot
+float _f1BullTop = man1 ? _m1BullTop : _s1BullTop
+int   _f1T1      = man1 ? _m1T1 : _s1T1
+int   _f1T2      = man1 ? _m1T2 : _s1T2
+float _f1Close   = man1 ? _m1Close : _s1Close
+
+c2Buy         = currentL < prevL1 and currentC > prevL1
+c2Sell        = currentH > prevH1 and currentC < prevH1
+int htfOpenNat = time(autoTf)
+int htfOpenMan = f_bucketOpen(math.max(alignHrs1, 1))
+int htfOpenT  = man1 ? htfOpenMan : htfOpenNat
+periodChanged = htfOpenT != htfOpenT[1]
+int htfCloseNat = barstate.islast ? time_close(autoTf) : na
+int htfCloseT = barstate.islast ? (man1 ? htfOpenT + alignHrs1 * 3600000 : htfCloseNat) : na
+
+[htf2Tf, htf3Tf] = getExtraHTFs()
+htf2Ok = not na(htf2Tf)
+htf3Ok = not na(htf3Tf)
+string htf2TfS = htf2Ok ? htf2Tf : timeframe.period
+string htf3TfS = htf3Ok ? htf3Tf : timeframe.period
+
+int  alignHrs2 = htf2Ok ? f_alignHrs(htf2TfS) : 0
+int  alignHrs3 = htf3Ok ? f_alignHrs(htf3TfS) : 0
+bool man2 = alignHrs2 > 0
+bool man3 = alignHrs3 > 0
+
+bool htf2AlertOn = showHtf2C2Alerts
+bool need2C2  = htf2Ok and (htf2AlertOn or (showHtf2 and (showHtf2Sweep or c123Show)))
+bool need3C2  = htf3Ok and showHtf3 and (showHtf3Sweep or c123Show)
+// candles of the profile / lower TF are always tracked when the TF exists: the bias engine and the chart SMT read them even if the deck is hidden
+bool needHtf2 = htf2Ok
+bool needHtf3 = htf3Ok
+
+int htf2TimeNat = time(htf2TfS)
+int htf3TimeNat = time(htf3TfS)
+int htf2TimeMan = f_bucketOpen(math.max(alignHrs2, 1))
+int htf3TimeMan = f_bucketOpen(math.max(alignHrs3, 1))
+int htf2Time = needHtf2 ? (man2 ? htf2TimeMan : htf2TimeNat) : na
+int htf3Time = needHtf3 ? (man3 ? htf3TimeMan : htf3TimeNat) : na
+htf2PeriodChanged = needHtf2 and htf2Time != htf2Time[1]
+htf3PeriodChanged = needHtf3 and htf3Time != htf3Time[1]
+
+// ---- HTF2 / HTF3: unconditional combined requests (C2 data + FVG data in one shot per TF) ----
+// Hoisted out of 'if' blocks so Pine can cache each unique (symbol, tf) pair.
+// For TFs that don't exist on the current chart (htf2Ok/htf3Ok false), htf2TfS falls back to timeframe.period,
+// meaning the request is cheap (it's already cached) and the results are gated by needHtf2/needHtf3 before use.
+f_htf2Bundle() =>
+    bool  hasBear = false
+    bool  hasBull = false
+    float bearBot = na
+    float bearTop = na
+    float bullBot = na
+    float bullTop = na
+    int   tCur    = na
+    int   tPrev2  = na
+    if barstate.isconfirmed
+        if not na(low[2]) and high < low[2]
+            hasBear := true
+            bearBot := high
+            bearTop := low[2]
+            tCur    := time
+            tPrev2  := time[2]
+        if not na(high[2]) and low > high[2]
+            hasBull := true
+            bullBot := high[2]
+            bullTop := low
+            tCur    := time
+            tPrev2  := time[2]
+    [low[0], high[0], close[0], high[1], low[1], hasBear, hasBull, bearBot, bearTop, bullBot, bullTop, tCur, tPrev2, close]
+
+f_htf3Bundle() =>
+    bool  hasBear = false
+    bool  hasBull = false
+    float bearBot = na
+    float bearTop = na
+    float bullBot = na
+    float bullTop = na
+    int   tCur    = na
+    int   tPrev2  = na
+    if barstate.isconfirmed
+        if not na(low[2]) and high < low[2]
+            hasBear := true
+            bearBot := high
+            bearTop := low[2]
+            tCur    := time
+            tPrev2  := time[2]
+        if not na(high[2]) and low > high[2]
+            hasBull := true
+            bullBot := high[2]
+            bullTop := low
+            tCur    := time
+            tPrev2  := time[2]
+    [low[0], high[0], close[0], high[1], low[1], hasBear, hasBull, bearBot, bearTop, bullBot, bullTop, tCur, tPrev2, close]
+
+[_s2L, _s2H, _s2C, _s2PH, _s2PL, _s2Bear, _s2Bull, _s2BearBot, _s2BearTop, _s2BullBot, _s2BullTop, _s2T1, _s2T2, _s2Close] = request.security(syminfo.tickerid, htf2TfS, f_htf2Bundle(), lookahead = barmerge.lookahead_on)
+[_s3L, _s3H, _s3C, _s3PH, _s3PL, _s3Bear, _s3Bull, _s3BearBot, _s3BearTop, _s3BullBot, _s3BullTop, _s3T1, _s3T2, _s3Close] = request.security(syminfo.tickerid, htf3TfS, f_htf3Bundle(), lookahead = barmerge.lookahead_on)
+[_m2H, _m2L, _m2C, _m2PH, _m2PL, _m2Bear, _m2Bull, _m2BearBot, _m2BearTop, _m2BullBot, _m2BullTop, _m2T1, _m2T2, _m2Close] = f_manBundle(alignHrs2)
+[_m3H, _m3L, _m3C, _m3PH, _m3PL, _m3Bear, _m3Bull, _m3BearBot, _m3BearTop, _m3BullBot, _m3BullTop, _m3T1, _m3T2, _m3Close] = f_manBundle(alignHrs3)
+
+float _h2L    = man2 ? _m2L : _s2L
+float _h2H    = man2 ? _m2H : _s2H
+float _h2C    = man2 ? _m2C : _s2C
+float _h2PH   = man2 ? _m2PH : _s2PH
+float _h2PL   = man2 ? _m2PL : _s2PL
+bool  _f2Bear = man2 ? _m2Bear : _s2Bear
+bool  _f2Bull = man2 ? _m2Bull : _s2Bull
+float _f2BearBot = man2 ? _m2BearBot : _s2BearBot
+float _f2BearTop = man2 ? _m2BearTop : _s2BearTop
+float _f2BullBot = man2 ? _m2BullBot : _s2BullBot
+float _f2BullTop = man2 ? _m2BullTop : _s2BullTop
+int   _f2T1   = man2 ? _m2T1 : _s2T1
+int   _f2T2   = man2 ? _m2T2 : _s2T2
+float _f2Close = man2 ? _m2Close : _s2Close
+
+float _h3L    = man3 ? _m3L : _s3L
+float _h3H    = man3 ? _m3H : _s3H
+float _h3C    = man3 ? _m3C : _s3C
+float _h3PH   = man3 ? _m3PH : _s3PH
+float _h3PL   = man3 ? _m3PL : _s3PL
+bool  _f3Bear = man3 ? _m3Bear : _s3Bear
+bool  _f3Bull = man3 ? _m3Bull : _s3Bull
+float _f3BearBot = man3 ? _m3BearBot : _s3BearBot
+float _f3BearTop = man3 ? _m3BearTop : _s3BearTop
+float _f3BullBot = man3 ? _m3BullBot : _s3BullBot
+float _f3BullTop = man3 ? _m3BullTop : _s3BullTop
+int   _f3T1   = man3 ? _m3T1 : _s3T1
+int   _f3T2   = man3 ? _m3T2 : _s3T2
+float _f3Close = man3 ? _m3Close : _s3Close
+
+bool htf2C2Buy  = need2C2 and (_h2L < _h2PL and _h2C > _h2PL)
+bool htf2C2Sell = need2C2 and (_h2H > _h2PH and _h2C < _h2PH)
+bool htf3C2Buy  = need3C2 and (_h3L < _h3PL and _h3C > _h3PL)
+bool htf3C2Sell = need3C2 and (_h3H > _h3PH and _h3C < _h3PH)
+
+var bool htf2PrevC2Buy  = false
+var bool htf2PrevC2Sell = false
+var bool htf3PrevC2Buy  = false
+var bool htf3PrevC2Sell = false
+
+if htf2PeriodChanged
+    htf2PrevC2Buy  := htf2C2Buy[1]
+    htf2PrevC2Sell := htf2C2Sell[1]
+if htf3PeriodChanged
+    htf3PrevC2Buy  := htf3C2Buy[1]
+    htf3PrevC2Sell := htf3C2Sell[1]
+
+htf2C2BuyTrigger  = htf2PeriodChanged and htf2PrevC2Buy
+htf2C2SellTrigger = htf2PeriodChanged and htf2PrevC2Sell
+htf3C2BuyTrigger  = htf3PeriodChanged and htf3PrevC2Buy
+htf3C2SellTrigger = htf3PeriodChanged and htf3PrevC2Sell
+
+// ---------------- PROTECTED SWINGS / CONTINUATION CISD (logic ported from Fractal Alignment) ----------------
+// After the model CISD confirms: an opposite candle arms a pending swing, a new extreme re-anchors the level on the opposing run
+// that leads into it, a body close through the level confirms. The swing only counts when it reached a point of interest:
+// a same-direction fair value gap, or an earlier untaken swing. Dots grey when price takes them back and stay until the setup leaves the history.
+
+// Walks back from the extreme bar through consecutive opposing candles.
+// bias: 1 = bullish candles (bearish setups), -1 = bearish candles (bullish setups)
+f_icFindLevel(int extremeBarIdx, int bias) =>
+    int   offset     = bar_index - extremeBarIdx
+    float cisdPrice  = na
+    int   cisdIdx    = na
+    bool  foundFirst = false
+    if offset <= 1499
+        for i = offset to math.min(offset + 500, bar_index, 1499)
+            float cOpen  = open[i]
+            float cClose = close[i]
+            int   att    = cClose > cOpen ? 1 : cClose < cOpen ? -1 : 0
+            if att == 0
+                continue
+            if not foundFirst
+                if att == bias
+                    foundFirst := true
+                    cisdPrice  := cOpen
+                    cisdIdx    := bar_index - i
+            else
+                if att != bias
+                    break
+                cisdPrice := cOpen
+                cisdIdx   := bar_index - i
+    [cisdPrice, cisdIdx]
+
+f_icClear(C2Setup s) =>
+    s.icPending      := false
+    s.icLevel        := na
+    s.icStartIndex   := na
+    s.icExtreme      := na
+    s.icExtremeIndex := na
+    s
+
+f_icRetrace(C2Setup s) =>
+    [lvl, lvlIdx] = f_icFindLevel(s.icExtremeIndex, s.isBull ? -1 : 1)
+    if not na(lvl)
+        s.icLevel      := lvl
+        s.icStartIndex := lvlIdx
+    s
+
+f_icGrey(ICCisd ic) =>
+    ic.taken := true
+    if not na(ic.dotLbl)
+        label.set_textcolor(ic.dotLbl, color.gray)
+    if not na(ic.txtLbl)
+        label.set_textcolor(ic.txtLbl, color.gray)
+    0
+
+// Greys a protected swing once price has wicked beyond its extreme on bar m
+f_icMarkTaken(C2Setup s, int m) =>
+    if not na(s) and not na(s.icList) and s.icList.size() > 0
+        int off = bar_index - m
+        if off >= 0
+            for ic in s.icList
+                if not ic.taken and not ic.frozen and not na(ic.extremePrice)
+                    bool sweep = s.isBull ? low[off] < ic.extremePrice : high[off] > ic.extremePrice
+                    if sweep
+                        f_icGrey(ic)
+    s
+
+// [POI] formed since the C2 extreme
+f_icPoiStart(C2Setup s, int swIdx) =>
+    math.max(na(s.c2BarIndex) ? swIdx - 150 : s.c2BarIndex, swIdx - 150)
+
+// the swing went INTO a same-direction fair value gap (touching its edge is not enough)
+f_icInFvg(C2Setup s, float swPx, int swIdx) =>
+    bool hit   = false
+    int  first = math.max(f_icPoiStart(s, swIdx) + 2, bar_index - 1497)
+    if first < swIdx
+        for b = swIdx - 1 to first
+            int off = bar_index - b
+            if s.isBull ? (low[off] > high[off + 2] and swPx < low[off]) : (high[off] < low[off + 2] and swPx > high[off])
+                hit := true
+                break
+    hit
+
+// the swing took an earlier swing low / high that was still untaken
+f_icSweepsSwing(C2Setup s, float swPx, int swIdx) =>
+    bool  hit   = false
+    int   first = math.max(f_icPoiStart(s, swIdx), 1, bar_index - 1497)
+    float run   = na
+    if swIdx - 2 >= first
+        for p = swIdx - 2 to first
+            int off = bar_index - p
+            float nx = s.isBull ? low[off - 1] : high[off - 1]
+            run := na(run) ? nx : s.isBull ? math.min(run, nx) : math.max(run, nx)
+            if s.isBull
+                if low[off] <= low[off + 1] and low[off] <= low[off - 1] and swPx < low[off] and run >= low[off]
+                    hit := true
+                    break
+            else
+                if high[off] >= high[off + 1] and high[off] >= high[off - 1] and swPx > high[off] and run <= high[off]
+                    hit := true
+                    break
+    hit
+
+f_icRegister(C2Setup s, float swPx, int swIdx, int brokeBar, bool live) =>
+    color col = s.isBull ? cisdBullColor : cisdBearColor
+    line  ln  = na
+    label dot = na
+    label txt = na
+    if line.all.size() < 485 and label.all.size() < 485
+        if showIcDot
+            dot := label.new(swIdx, swPx, '●', xloc = xloc.bar_index, yloc = yloc.price, style = s.isBull ? label.style_label_up : label.style_label_down, color = na, textcolor = col, size = size.small, text_font_family = gFont)
+        if not na(s.icLevel) and not na(s.icStartIndex)
+            ln := line.new(s.icStartIndex, s.icLevel, brokeBar + cisdOffset, s.icLevel, xloc = xloc.bar_index, color = col, style = lineStyleFromStr(protStyle), width = protWidth)
+            if showCisdLbl
+                txt := label.new(brokeBar + cisdOffset, s.icLevel, s.isBull ? '+CISD' : '-CISD', xloc = xloc.bar_index, style = label.style_label_left, color = na, textcolor = col, size = textSize(labelSize), text_font_family = gFont, text_formatting = text.format_bold)
+    ICCisd ic = ICCisd.new(level = s.icLevel, startIndex = s.icStartIndex, endIndex = brokeBar, extremePrice = swPx, extremeIndex = swIdx, isBull = s.isBull, ln = ln, dotLbl = dot, txtLbl = txt, owner = s.createdBar, swBar = swIdx)
+    if na(s.icList)
+        s.icList := array.new<ICCisd>()
+    s.icList.push(ic)
+    icDots.push(ic)
+    ic_registry.push(ic)
+    while ic_registry.size() > 100
+        f_icDelete(ic_registry.shift())
+    if live and showAlerts and showCisdAlerts
+        alert('Continuation ' + (s.isBull ? 'Bullish' : 'Bearish') + ' CISD (protected swing) on ' + syminfo.ticker, alert.freq_once_per_bar)
+    0
+
+// One step of the state machine for bar m (m == bar_index live, m < bar_index when replaying)
+f_icStep(C2Setup s, int m, bool live) =>
+    int   off    = bar_index - m
+    float o_m    = open[off]
+    float c_m    = close[off]
+    float h_m    = high[off]
+    float l_m    = low[off]
+    bool  oppBar = s.isBull ? c_m < o_m : c_m > o_m
+
+    // a swing that is not confirmed within one HTF candle's worth of bars is dropped
+    int htfLen = htfOpenBars.size() > 1 ? htfOpenBars.get(0) - htfOpenBars.get(1) : na
+    if s.icPending and not na(htfLen) and not na(s.icExtremeIndex) and m - s.icExtremeIndex > htfLen
+        f_icClear(s)
+
+    if s.icPending
+        bool newExt = s.isBull ? l_m < s.icExtreme : h_m > s.icExtreme
+        if newExt
+            s.icExtreme      := s.isBull ? l_m : h_m
+            s.icExtremeIndex := m
+            f_icRetrace(s)
+        // body break through the current level (may be the extreme bar itself)
+        if m >= s.icExtremeIndex and not na(s.icLevel)
+            bool broke = s.isBull ? c_m > s.icLevel : c_m < s.icLevel
+            if broke
+                float swPx  = s.icExtreme
+                int   swIdx = s.icExtremeIndex
+                // in C4 a new protected swing has to go beyond the setup's last one from C3 on
+                bool c4Ok = true
+                if not na(s.c4Start) and swIdx >= s.c4Start and not na(s.icList) and s.icList.size() > 0
+                    ICCisd lastIc = s.icList.last()
+                    if lastIc.swBar >= nz(s.c3Start, 0)
+                        c4Ok := s.isBull ? swPx < lastIc.extremePrice : swPx > lastIc.extremePrice
+                        // ... unless it is the swing that made C4's own low / high so far
+                        if not c4Ok
+                            bool isExt = swIdx >= bar_index - 1499
+                            if isExt
+                                for kb = math.min(math.max(s.c4Start, bar_index - 1499), swIdx) to swIdx
+                                    int o2 = bar_index - kb
+                                    if s.isBull ? low[o2] < swPx : high[o2] > swPx
+                                        isExt := false
+                                        break
+                            c4Ok := isExt
+                        // ... or it is still inside C3's range
+                        if not c4Ok and not na(s.c3Hi) and not na(s.c3Lo)
+                            c4Ok := swPx > s.c3Lo and swPx < s.c3Hi
+                if c4Ok and (f_icInFvg(s, swPx, swIdx) or f_icSweepsSwing(s, swPx, swIdx))
+                    f_icRegister(s, swPx, swIdx, m, live)
+                f_icClear(s)
+    else if oppBar
+        s.icPending      := true
+        s.icLevel        := o_m
+        s.icStartIndex   := m
+        s.icExtreme      := s.isBull ? l_m : h_m
+        s.icExtremeIndex := m
+    s
+
+// Replays the step over bars that already happened (CISD confirmed inside C2, before the setup object existed)
+method replayIc(C2Setup s, int lastBar) =>
+    if showIcCisd and s.cisdConfirmed and not na(s.cisdEndIndex)
+        int firstB = math.max(s.cisdEndIndex + 1, bar_index - icBackfillMaxBars)
+        if lastBar >= firstB
+            for m = firstB to lastBar
+                f_icMarkTaken(s, m)
+                f_icStep(s, m, false)
+    s
+
+// a finished / replaced setup's dots can still grey during the next HTF candle, then keep their colour
+f_icFreeze(C2Setup s) =>
+    if not na(s) and not na(s.icList)
+        for ic in s.icList
+            ic.liveHtf := htfOpenT
+    0
+
+// a wick beyond the C3 extreme during C4 stops detection
+f_icCheckC4Wick(C2Setup s) =>
+    if not s.icStopped and s.phase == 2 and not na(s.c3Extreme)
+        if s.isBull ? low < s.c3Extreme : high > s.c3Extreme
+            s.icStopped := true
+    s
+
+method updateIc(C2Setup s) =>
+    if not na(s)
+        f_icCheckC4Wick(s)
+        f_icMarkTaken(s, bar_index)
+        if s.dead or s.phase == 0 or s.c4Invalid or s.icStopped or not showIcCisd or not s.cisdConfirmed or na(s.cisdEndIndex)
+            f_icClear(s)
+        else if barstate.isconfirmed and bar_index > s.cisdEndIndex
+            f_icStep(s, bar_index, true)
+    s
+
+// Watches every live dot: greys it when price takes the swing back, freezes it when the HTF candle after its setup closes
+f_icMarkTakenAll(int hT) =>
+    if icDots.size() > 0
+        for i = icDots.size() - 1 to 0
+            ICCisd ic = icDots.get(i)
+            if not ic.frozen and not na(ic.liveHtf) and hT != ic.liveHtf
+                ic.frozen := true
+            if not ic.taken and not ic.frozen and not na(ic.extremePrice)
+                bool sweep = ic.isBull ? low < ic.extremePrice : high > ic.extremePrice
+                if sweep
+                    f_icGrey(ic)
+            if ic.taken or ic.frozen
+                icDots.remove(i)
+    0
+
+drawPhase(bool isBull, bool isC4) =>
+    mid   = (state.prevHigh + state.prevLow) / 2
+    top   = math.max(open, mid)
+    bot   = math.min(open, mid)
+    yDash = isBull ? bot : top
+    bxCol = isBull ? tSpotBullColor : tSpotBearColor
+    box   bx   = showTSpot ? box.new(bar_index, top, bar_index, bot, border_color = na, bgcolor = bxCol) : na
+    line  dash = showEQ ? line.new(bar_index, yDash, bar_index, yDash, color = eqColor, width = eqWidth, style = lineStyleFromStr(eqStyle)) : na
+    label lbl  = na
+    if showTSpot and showLabels and validTf
+        lbl := directionalLabel(bar_index + 2, isBull ? bot : top, isC4 ? 'C4' : 'C3', isBull)
+    [bx, dash, lbl, top, bot]
+
+newSetup(bool isBull, float extreme, label c2Lbl, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, int c2BarIndex) =>
+    s = C2Setup.new(isBull, extreme, 1, false, c2Lbl)
+    s.c2BarIndex := c2BarIndex
+    s.createdBar := bar_index
+    s.c3Start := bar_index
+    [bx, dash, lbl, _, _] = drawPhase(isBull, false)
+    s.c3Box     := bx
+    s.c3Dash    := dash
+    s.c3Lbl     := lbl
+    s.cisdLevel := cisdLevel
+    s.cisdIndex := cisdIndex
+    if cisdAlreadyConfirmed and not na(cisdLevel) and not na(cisdIndex) and not na(cisdConfirmBar)
+        confirmCisd(s, cisdConfirmBar, false)
+        s.replayIc(bar_index - 1)
+    registerRecord(s)
+    s
+
+// Stretches the active phase's box/dash to bar x (null-safe)
+method extendTo(C2Setup s, int x) =>
+    if not na(s) and not s.dead and s.phase != 0
+        box  extBox  = s.phase == 1 ? s.c3Box : s.c4Box
+        line extDash = s.phase == 1 ? s.c3Dash : s.c4Dash
+        if not na(extBox)
+            box.set_right(extBox, x)
+        if not na(extDash)
+            line.set_x2(extDash, x)
+    s
+
+method advanceToC4(C2Setup s) =>
+    if htfCandles.size() > 1
+        c3 = htfCandles.get(1)
+        s.c3Extreme := s.isBull ? c3.l : c3.h
+        s.c3Hi := c3.h
+        s.c3Lo := c3.l
+    if not na(s.c3Box)
+        box.set_right(s.c3Box, bar_index)
+    if not na(s.c3Dash)
+        line.set_x2(s.c3Dash, bar_index)
+    [bx, dash, lbl, top, bot] = drawPhase(s.isBull, true)
+    s.c4Box     := bx
+    s.c4Dash    := dash
+    s.c4Lbl     := lbl
+    s.c4Top     := top
+    s.c4Bottom  := bot
+    s.phase     := 2
+    s.c4Invalid := false
+    s.c4Start   := bar_index
+    s
+
+method finish(C2Setup s) =>
+    f_icFreeze(s)
+    if not na(s.c4Box)
+        box.set_right(s.c4Box, bar_index)
+    if not na(s.c4Dash)
+        line.set_x2(s.c4Dash, bar_index)
+    s.phase := 0
+    s
+
+method deleteStdDev(C2Setup s) =>
+    if not na(s.stdDevData)
+        if not na(s.stdDevData.lines)
+            for ln in s.stdDevData.lines
+                line.delete(ln)
+        if not na(s.stdDevData.labels)
+            for lb in s.stdDevData.labels
+                label.delete(lb)
+        s.stdDevData := na
+    s
+
+// Breach check runs every bar; the visual box stretching only on the last bar
+method extendAndCheck(C2Setup s) =>
+    if not na(s) and not s.dead and s.phase != 0
+        if barstate.islast
+            s.extendTo(bar_index)
+        c2Breach = s.isBull ? low < s.extreme : high > s.extreme
+        if c2Breach
+            if not na(s.c2Lbl)
+                label.set_text(s.c2Lbl, 'XC2')
+                label.set_textcolor(s.c2Lbl, s.phase == 2 ? color.orange : color.red)
+            if not na(s.c3Box)
+                box.delete(s.c3Box)
+                s.c3Box := na
+            if not na(s.c3Dash)
+                line.delete(s.c3Dash)
+                s.c3Dash := na
+            if not na(s.c3Lbl)
+                label.delete(s.c3Lbl)
+                s.c3Lbl := na
+            if not na(s.c4Box)
+                box.delete(s.c4Box)
+                s.c4Box := na
+            if not na(s.c4Dash)
+                line.delete(s.c4Dash)
+                s.c4Dash := na
+            if not na(s.c4Lbl)
+                label.delete(s.c4Lbl)
+                s.c4Lbl := na
+            s.deleteStdDev()
+            s.dead  := true
+            s.phase := 0
+    s
+
+method checkC4Invalid(C2Setup s) =>
+    if not na(s) and not s.dead and s.phase == 2 and not s.c4Invalid
+        invalid = s.isBull ? close[1] < s.c4Bottom : close[1] > s.c4Top
+        if invalid
+            s.c4Invalid := true
+            if not na(s.c4Lbl)
+                label.set_text(s.c4Lbl, 'XC4')
+                label.set_textcolor(s.c4Lbl, color.red)
+            if not na(s.c4Dash)
+                line.set_color(s.c4Dash, color.red)
+            if not na(s.c4Box)
+                box.delete(s.c4Box)
+                s.c4Box := na
+    s
+
+method checkCisdConfirm(C2Setup s) =>
+    if not na(s) and not s.dead and not s.cisdConfirmed and s.phase != 0 and not na(s.cisdLevel) and not na(s.cisdIndex)
+        confirmed = s.isBull ? close > s.cisdLevel : close < s.cisdLevel
+        if confirmed
+            confirmCisd(s, bar_index)
+    s
+
+processC2(bool trigger, bool allow, bool isBull, float extremePrice, int extremeBar, float sweepFromPrice, int sweepFromBar, float cisdLevel, int cisdIndex, bool cisdAlreadyConfirmed, int cisdConfirmBar, C2Setup existing) =>
+    C2Setup result = existing
+    if trigger and allow
+        if not na(existing) and not existing.dead and existing.phase != 0
+            f_icFreeze(existing)
+        existing.extendTo(bar_index - 1)
+        // grade the formation: C2 candle = htfCandles[1], C1 candle = htfCandles[2] (new candle already unshifted)
+        [gP1, gP2, gS2, gS1, gL, gTwo, gPn, gSn, gAp] = f_ovGrade(htfCandles, 1, isBull, 0)
+        label lbl = (validTf and showLabels) ? directionalLabel(extremeBar, extremePrice, 'C2' + f_psTag(gP2, gS2, gTwo), isBull) : na
+        drawSweepLine(sweepFromBar, sweepFromPrice, bar_index)
+        if showAlerts and showSweepC2Alerts
+            sweepC2Msg = str.replace_all(str.replace_all(sweepC2AlertTemplate, '{side}', isBull ? 'Bullish' : 'Bearish'), '{ticker}', syminfo.ticker)
+            alert(sweepC2Msg, alert.freq_once_per_bar)
+        result := newSetup(isBull, extremePrice, lbl, cisdLevel, cisdIndex, cisdAlreadyConfirmed, cisdConfirmBar, extremeBar)
+        result.c1Lbl := (validTf and showLabels) ? directionalLabel(sweepFromBar, sweepFromPrice, 'C1' + f_psTag(gP1, gS1, false), isBull) : na
+    else if periodChanged and not na(existing) and not existing.dead
+        result := existing.phase == 1 ? existing.advanceToC4() : existing.phase == 2 ? existing.finish() : existing
+    result
+
+markTrigger(bool trigger, bool allow, int idx, bool isBuy, array<HtfCandle> candles) =>
+    if trigger and allow and candles.size() > idx
+        c = candles.get(idx)
+        if isBuy
+            c.triggerBuy := true
+        else
+            c.triggerSell := true
+
+// ---------------- HTF FVG (chart) ----------------
+f_detectFvg() =>
+    bool  hasBear = false
+    bool  hasBull = false
+    float bearBot = na
+    float bearTop = na
+    float bullBot = na
+    float bullTop = na
+    int   tCur    = na
+    int   tPrev2  = na
+    if barstate.isconfirmed
+        if not na(low[2]) and high < low[2]
+            hasBear := true
+            bearBot := high
+            bearTop := low[2]
+            tCur    := time
+            tPrev2  := time[2]
+        if not na(high[2]) and low > high[2]
+            hasBull := true
+            bullBot := high[2]
+            bullTop := low
+            tCur    := time
+            tPrev2  := time[2]
+    [hasBear, hasBull, bearBot, bearTop, bullBot, bullTop, tCur, tPrev2, close]
+
+joinTag(string acc, string tg) =>
+    tg == '' ? acc : acc == '' ? tg : str.contains('+' + acc + '+', '+' + tg + '+') ? acc : acc + '+' + tg
+
+manageFvg(array<FvgZone> list, bool newPeriod, bool hasBear, bool hasBull, float bearBot, float bearTop, float bullBot, float bullTop, int t1, int t2, float closeVal, string tfTag, bool drawIt, int maxN) =>
+    if newPeriod and not na(t1)
+        if showBearFvg and hasBear
+            bool exists = false
+            for it in list
+                if not it.isBull and it.top == bearTop and it.bottom == bearBot
+                    exists := true
+                    break
+            if not exists
+                float mid = (bearTop + bearBot) / 2
+                box bx = na
+                line ln = na
+                label lb = na
+                if drawIt
+                    bx := box.new(t2, bearTop, time + ext4, bearBot, bgcolor = fvgBearColor, border_color = color.new(color.gray, 100), xloc = xloc.bar_time)
+                    if fvgShowMid
+                        ln := line.new(t2, mid, time + ext4, mid, xloc = xloc.bar_time, color = color.new(color.gray, 60), style = lineStyleFromStr(fvgMidStyle))
+                    if fvgShowLbl
+                        lb := label.new(time + ext4, mid, '-' + tfTag, xloc = xloc.bar_time, color = color.new(color.white, 100), textcolor = fvgLblColor, style = label.style_label_left, size = textSize(fvgLblSize), text_font_family = gFont)
+                list.push(FvgZone.new(bx, ln, lb, bearTop, bearBot, false, t2, tfTag + ' FVG'))
+        if showBullFvg and hasBull
+            bool exists2 = false
+            for it in list
+                if it.isBull and it.top == bullTop and it.bottom == bullBot
+                    exists2 := true
+                    break
+            if not exists2
+                float mid2 = (bullTop + bullBot) / 2
+                box bx2 = na
+                line ln2 = na
+                label lb2 = na
+                if drawIt
+                    bx2 := box.new(t2, bullTop, time + ext4, bullBot, bgcolor = fvgBullColor, border_color = color.new(color.gray, 100), xloc = xloc.bar_time)
+                    if fvgShowMid
+                        ln2 := line.new(t2, mid2, time + ext4, mid2, xloc = xloc.bar_time, color = color.new(color.gray, 60), style = lineStyleFromStr(fvgMidStyle))
+                    if fvgShowLbl
+                        lb2 := label.new(time + ext4, mid2, '+' + tfTag, xloc = xloc.bar_time, color = color.new(color.white, 100), textcolor = fvgLblColor, style = label.style_label_left, size = textSize(fvgLblSize), text_font_family = gFont)
+                list.push(FvgZone.new(bx2, ln2, lb2, bullTop, bullBot, true, t2, tfTag + ' FVG'))
+    if newPeriod and list.size() > 0
+        for i = list.size() - 1 to 0
+            FvgZone z = list.get(i)
+            bool inval = z.isBull ? (closeVal < z.bottom) : (closeVal > z.top)
+            if inval
+                if not na(z.fvgBox)
+                    box.delete(z.fvgBox)
+                if not na(z.midLn)
+                    line.delete(z.midLn)
+                if not na(z.fvgLbl)
+                    label.delete(z.fvgLbl)
+                list.remove(i)
+    while list.size() > maxN
+        FvgZone old = list.shift()
+        if not na(old.fvgBox)
+            box.delete(old.fvgBox)
+        if not na(old.midLn)
+            line.delete(old.midLn)
+        if not na(old.fvgLbl)
+            label.delete(old.fvgLbl)
+    if barstate.islast and drawIt and list.size() > 0
+        for z in list
+            if not na(z.fvgBox)
+                box.set_right(z.fvgBox, time + ext4)
+            if not na(z.midLn)
+                line.set_x2(z.midLn, time + ext4)
+            if not na(z.fvgLbl)
+                label.set_x(z.fvgLbl, time + ext4)
+
+// Does the current bar overlap any active HTF FVG? Returns [bullTap, bullTag, bearTap, bearTag]
+fvgTapScan(array<FvgZone> list) =>
+    bool bullTap = false
+    bool bearTap = false
+    string bullTag = ''
+    string bearTag = ''
+    if list.size() > 0
+        for z in list
+            if low <= z.top and high >= z.bottom
+                if z.isBull
+                    bullTap := true
+                    bullTag := joinTag(bullTag, z.tag)
+                if not z.isBull
+                    bearTap := true
+                    bearTag := joinTag(bearTag, z.tag)
+    [bullTap, bullTag, bearTap, bearTag]
+
+// Chart-FVG tap that only counts FVGs born in the current leg
+fvgTapLeg(array<FvgZone> list, int fromT) =>
+    bool bullTap = false
+    bool bearTap = false
+    if list.size() > 0 and not na(fromT)
+        for z in list
+            if z.startTime >= fromT and low <= z.top and high >= z.bottom
+                if z.isBull
+                    bullTap := true
+                if not z.isBull
+                    bearTap := true
+    [bullTap, bearTap]
+
+// ---------------- LIQUIDITY REGISTRY ----------------
+pruneLiq(string tag, bool hi, int maxN) =>
+    int cnt = 0
+    for lq in liqs
+        if lq.tag == tag and lq.hi == hi
+            cnt += 1
+    int extra = cnt - maxN
+    int i = 0
+    while extra > 0 and i < liqs.size()
+        Liq lq2 = liqs.get(i)
+        bool hit = lq2.tag == tag and lq2.hi == hi
+        if hit
+            liqs.remove(i)
+            extra -= 1
+        if not hit
+            i += 1
+    0
+
+addLiq(float px, bool hi, int fromTime, string tag, int kind, int maxN, bool forming = false) =>
+    Liq lq = Liq.new(px, hi, fromTime, tag, kind, false, na, forming)
+    liqs.push(lq)
+    pruneLiq(tag, hi, maxN)
+    lq
+
+// Marks levels taken by the current bar. Returns [allTagsHi, sessTagsHi, allTagsLo, sessTagsLo]
+sweepLiqs() =>
+    string tHi = ''
+    string sHi = ''
+    string tLo = ''
+    string sLo = ''
+    int n = liqs.size()
+    if n > 0
+        for i = n - 1 to 0
+            Liq lq = liqs.get(i)
+            bool expired  = lq.swept and lq.kind != 4 and bar_index - lq.sweptBar > liqSweptKeep
+            bool newSweep = not lq.swept and not lq.forming and (lq.hi ? high > lq.px : low < lq.px)
+            if newSweep
+                lq.swept := true
+                lq.sweptBar := bar_index
+                lq.sweptTime := time
+                if lq.hi
+                    tHi := joinTag(tHi, lq.tag)
+                    if lq.kind == 4
+                        sHi := joinTag(sHi, lq.tag)
+                if not lq.hi
+                    tLo := joinTag(tLo, lq.tag)
+                    if lq.kind == 4
+                        sLo := joinTag(sLo, lq.tag)
+            if expired or (newSweep and not liqShowSwept and lq.kind != 4)
+                liqs.remove(i)
+    [tHi, sHi, tLo, sLo]
+
+// Rebuilt on the last bar only: coincident levels (same side, within tolerance) become ONE line + combined label.
+// The label sits above the middle of the line. Active levels use the solid style, taken levels switch to the swept (dotted) style.
+renderLiq() =>
+    while liqLns.size() > 0
+        line.delete(liqLns.pop())
+    while liqLbs.size() > 0
+        label.delete(liqLbs.pop())
+    int n = liqs.size()
+    if showLiq and n > 0
+        array<bool> used = array.new<bool>(n, false)
+        float tol = syminfo.mintick * liqMergeTicks
+        for i = 0 to n - 1
+            Liq a = liqs.get(i)
+            bool skipA = a.kind == 4 and sessMode == 'Box'
+            if not used.get(i) and not skipA
+                used.set(i, true)
+                string tg = a.tag
+                int fromT = a.fromTime
+                float px = a.px
+                if i < n - 1
+                    for j = i + 1 to n - 1
+                        if not used.get(j)
+                            Liq b = liqs.get(j)
+                            if b.hi == a.hi and b.swept == a.swept and math.abs(b.px - px) <= tol and not (b.kind == 4 and sessMode == 'Box')
+                                used.set(j, true)
+                                tg := joinTag(tg, b.tag)
+                                fromT := math.min(fromT, b.fromTime)
+                int toT = a.swept ? a.sweptTime : time + ext4
+                color lc = a.swept ? (a.kind == 4 ? liqColor : liqSweptColor) : liqColor
+                if line.all.size() < 490 and label.all.size() < 490
+                    liqLns.push(line.new(fromT, px, toT, px, xloc.bar_time, extend.none, lc, lineStyleFromStr(a.swept ? liqSweptStyleStr : liqStyleStr), liqWidth))
+                    if liqShowLabel
+                        string txt = liqShowPrice ? tg + ' (' + str.tostring(px, format.mintick) + ')' : tg
+                        liqLbs.push(label.new(int((fromT + toT) / 2), px, txt, xloc = xloc.bar_time, style = a.hi ? label.style_label_down : label.style_label_up, color = na, textcolor = lc, size = textSize(liqLabelSize), text_font_family = gFont))
+    0
+
+// HTF swing detector (1 candle each side, confirmed one candle later). Returns the exact bar of the extreme.
+// [newPH, phPrice, phBar, newPL, plPrice, plBar]
+f_htfSwing(string tf) =>
+    var float swH0 = high
+    var float swH1 = na
+    var float swH2 = na
+    var float swH3 = na
+    var int   swHb0 = time
+    var int   swHb1 = na
+    var int   swHb2 = na
+    var float swL0 = low
+    var float swL1 = na
+    var float swL2 = na
+    var float swL3 = na
+    var int   swLb0 = time
+    var int   swLb1 = na
+    var int   swLb2 = na
+    int  ah  = f_alignHrs(tf)
+    bool chgNat = timeframe.change(tf)
+    int  bk  = f_bucketOpen(math.max(ah, 1))
+    bool chg = ah > 0 ? (na(bk[1]) or bk != bk[1]) : chgNat
+    bool ph = false
+    bool pl = false
+    float phPx = na
+    float plPx = na
+    int phBar = na
+    int plBar = na
+    if chg
+        swH3 := swH2
+        swH2 := swH1
+        swH1 := swH0
+        swHb2 := swHb1
+        swHb1 := swHb0
+        swH0 := high
+        swHb0 := time
+        swL3 := swL2
+        swL2 := swL1
+        swL1 := swL0
+        swLb2 := swLb1
+        swLb1 := swLb0
+        swL0 := low
+        swLb0 := time
+        if not na(swH3) and swH2 > swH3 and swH2 > swH1
+            ph := true
+            phPx := swH2
+            phBar := swHb2
+        if not na(swL3) and swL2 < swL3 and swL2 < swL1
+            pl := true
+            plPx := swL2
+            plBar := swLb2
+    if not chg
+        if high > swH0
+            swH0 := high
+            swHb0 := time
+        if low < swL0
+            swL0 := low
+            swLb0 := time
+    [ph, phPx, phBar, pl, plPx, plBar]
+
+// ---------------- SESSIONS (register forming session H/L, finalise when the session ends) ----------------
+processSession(SessTracker t, bool inSess, bool started, bool show, string nm, color clr) =>
+    if show and timeframe.isintraday
+        bool boxOn = sessMode != 'Lines'
+        if started
+            t.hiL := addLiq(high, true, time, nm + 'H', 4, sessHistory, true)
+            t.loL := addLiq(low, false, time, nm + 'L', 4, sessHistory, true)
+            if boxOn
+                t.bxs.push(box.new(time, high, time_close, low, xloc = xloc.bar_time, border_color = color.new(clr, 60), bgcolor = color.new(clr, sessBoxTransp), text = nm, text_color = clr, text_size = size.small, text_halign = text.align_left, text_valign = text.align_top))
+                while t.bxs.size() > sessHistory
+                    box.delete(t.bxs.shift())
+        if inSess and not started and not na(t.hiL)
+            if high > t.hiL.px
+                t.hiL.px := high
+                t.hiL.fromTime := time
+            if low < t.loL.px
+                t.loL.px := low
+                t.loL.fromTime := time
+            if boxOn and t.bxs.size() > 0
+                box.set_top(t.bxs.last(), t.hiL.px)
+                box.set_bottom(t.bxs.last(), t.loL.px)
+                box.set_right(t.bxs.last(), time_close)
+        if not na(t.hiL)
+            t.hiL.forming := inSess
+            t.loL.forming := inSess
+    0
+
+// Live deviation labels: anchored on the developing HTF candle extreme and the LTF CISD level
+liveProjLabels(bool isBull, float level0, float extreme, int barX, array<label> out) =>
+    while out.size() > 0
+        label.delete(out.pop())
+    if showStdDev and showLabels and not na(level0) and not na(extreme)
+        devs = parseFloats(stdDevInput)
+        float rng = isBull ? level0 - extreme : extreme - level0
+        if rng > 0 and devs.size() > 0
+            for dev in devs
+                float px = isBull ? level0 - rng * dev : level0 + rng * dev
+                out.push(label.new(barX, px, str.tostring(dev), xloc = xloc.bar_index, style = label.style_label_center, color = na, textcolor = stdDevColor, size = textSize(labelSize), text_font_family = gFont))
+    0
+
+// ---------------- CONTINUATION CISD (Boom IC-CISD logic) ----------------
+float cisd_atr = ta.atr(14)
+
+//#endregion
+
+//#region [LOGIC]
+
+var float o0 = open
+var float h0 = high
+var float l0 = low
+var float o1 = open
+var float h1 = high
+var float l1 = low
+var int   h0Bar = bar_index
+var int   l0Bar = bar_index
+var float h0Body = math.max(open, close)
+var float l0Body = math.min(open, close)
+
+if periodChanged
+    o1 := o0[1]
+    h1 := h0[1]
+    l1 := l0[1]
+    o0 := open
+    h0 := high
+    l0 := low
+    h0Bar := bar_index
+    l0Bar := bar_index
+    h0Body := math.max(open, close)
+    l0Body := math.min(open, close)
+
+if high >= h0
+    h0 := high
+    h0Bar := bar_index
+    h0Body := math.max(open, close)
+if low <= l0
+    l0 := low
+    l0Bar := bar_index
+    l0Body := math.min(open, close)
+
+bool up = close > open
+bool dw = close < open
+bool eq = close == open
+
+var float bullLevelFixed = na
+var int   bullIndexFixed = na
+var float bearLevelFixed = na
+var int   bearIndexFixed = na
+
+// ---- pair HTF candles (for SMT + CISD: a correlated asset swept the previous HTF high / low, this one did not) ----
+f_pairHtf(float qh, float ql) =>
+    var float h0p = na
+    var float l0p = na
+    var float h1p = na
+    var float l1p = na
+    if periodChanged
+        h1p := h0p
+        l1p := l0p
+        h0p := qh
+        l0p := ql
+    else
+        h0p := na(qh) ? h0p : na(h0p) ? qh : math.max(h0p, qh)
+        l0p := na(ql) ? l0p : na(l0p) ? ql : math.min(l0p, ql)
+    [h0p, l0p, h1p, l1p]
+
+f_pkHi(bool on, bool inv, float h0p, float l0p, float h1p, float l1p) =>
+    on and not na(h0p) and not na(l0p) and not na(h1p) and not na(l1p) and (inv ? l0p < l1p : h0p > h1p)
+
+f_pkLo(bool on, bool inv, float h0p, float l0p, float h1p, float l1p) =>
+    on and not na(h0p) and not na(l0p) and not na(h1p) and not na(l1p) and (inv ? h0p > h1p : l0p < l1p)
+
+[pa1H0, pa1L0, pa1H1, pa1L1] = f_pairHtf(q1h, q1l)
+[pa2H0, pa2L0, pa2H1, pa2L1] = f_pairHtf(q2h, q2l)
+[pa3H0, pa3L0, pa3H1, pa3L1] = f_pairHtf(q3h, q3l)
+bool pairTookHi = f_pkHi(on1, inv1, pa1H0, pa1L0, pa1H1, pa1L1) or f_pkHi(on2, inv2, pa2H0, pa2L0, pa2H1, pa2L1) or f_pkHi(on3, inv3, pa3H0, pa3L0, pa3H1, pa3L1)
+bool pairTookLo = f_pkLo(on1, inv1, pa1H0, pa1L0, pa1H1, pa1L1) or f_pkLo(on2, inv2, pa2H0, pa2L0, pa2H1, pa2L1) or f_pkLo(on3, inv3, pa3H0, pa3L0, pa3H1, pa3L1)
+
+bullPeriodSweep = l0 < l1
+bearPeriodSweep = h0 > h1
+// SMT without our own sweep: a pair took the previous HTF extreme, this asset did not. Valid with a CISD (SMT + CISD).
+bool smtBullNoSweep = smtSetups and pairTookLo and not bullPeriodSweep
+bool smtBearNoSweep = smtSetups and pairTookHi and not bearPeriodSweep
+
+// CISD level (Fractal Alignment logic): at every new HTF candle extreme the level is the open of the run of opposing
+// candles that pushed into it (bullish: the highest open among the down candles of that run). It no longer needs
+// this asset to sweep the previous candle, so the SMT + CISD case (a pair swept, we did not) gets its level too.
+if low == l0
+    if (dw[0] or eq[0]) and (up[1] or eq[1]) and not (eq[0] and eq[1])
+        bullLevelFixed := open
+        bullIndexFixed := bar_index
+    else
+        for i = 2 to math.max(2, math.min(300, bar_index))
+            if low[i] < low
+                break
+            if close[i] >= open[i] and close[i - 1] < open[i - 1]
+                b = i - 1
+                bullLevelFixed := open[b]
+                bullIndexFixed := bar_index - b
+                for j = b to 0
+                    if open[j] > bullLevelFixed and close[j] < open[j]
+                        bullLevelFixed := open[j]
+                        bullIndexFixed := bar_index - j
+                break
+
+if high == h0
+    if (up[0] or eq[0]) and (dw[1] or eq[1]) and not (eq[0] and eq[1])
+        bearLevelFixed := open
+        bearIndexFixed := bar_index
+    else
+        for i = 2 to math.max(2, math.min(300, bar_index))
+            if high[i] > high
+                break
+            if close[i] <= open[i] and close[i - 1] > open[i - 1]
+                yb = i - 1
+                bearLevelFixed := open[yb]
+                bearIndexFixed := bar_index - yb
+                for j = yb to 0
+                    if open[j] < bearLevelFixed and close[j] > open[j]
+                        bearLevelFixed := open[j]
+                        bearIndexFixed := bar_index - j
+                break
+var bool bullReclaimed  = false
+var int  bullReclaimBar = na
+var bool bearReclaimed  = false
+var int  bearReclaimBar = na
+
+newBullLevel = not na(bullIndexFixed) and (na(bullIndexFixed[1]) or bullIndexFixed != bullIndexFixed[1])
+if newBullLevel
+    bullReclaimed  := false
+    bullReclaimBar := na
+if not na(bullLevelFixed) and not bullReclaimed and close > bullLevelFixed
+    bullReclaimed  := true
+    bullReclaimBar := bar_index
+    if bullPeriodSweep or smtBullNoSweep
+        drawEarlyCisd(true, bullLevelFixed, bullIndexFixed, bar_index)
+        lastCisdBullTime := time
+        lastCisdBullBar  := bar_index
+        lastCisdBullLvl  := bullLevelFixed
+        legFromTime      := time[bar_index - l0Bar]
+
+newBearLevel = not na(bearIndexFixed) and (na(bearIndexFixed[1]) or bearIndexFixed != bearIndexFixed[1])
+if newBearLevel
+    bearReclaimed  := false
+    bearReclaimBar := na
+if not na(bearLevelFixed) and not bearReclaimed and close < bearLevelFixed
+    bearReclaimed  := true
+    bearReclaimBar := bar_index
+    if bearPeriodSweep or smtBearNoSweep
+        drawEarlyCisd(false, bearLevelFixed, bearIndexFixed, bar_index)
+        lastCisdBearTime := time
+        lastCisdBearBar  := bar_index
+        lastCisdBearLvl  := bearLevelFixed
+        legFromTime      := time[bar_index - h0Bar]
+
+candleOffset = candleOffsetIn + 10
+// candles kept per deck: the drawn count, or more when the multi-candle SMT lookback needs deeper history
+int storeN = math.max(htfCandleCount, hxLbOn ? hxLb + 2 : 0)
+
+if periodChanged
+    if htfCandles.size() > 0
+        newest             = htfCandles.first()
+        state.prevHigh    := newest.h
+        state.prevLow     := newest.l
+        state.prevHighBar := newest.hBar
+        state.prevLowBar  := newest.lBar
+    if htfCandles.size() > 1
+        prior                  = htfCandles.get(1)
+        state.prevPrevHigh    := prior.h
+        state.prevPrevLow     := prior.l
+        state.prevPrevHighBar := prior.hBar
+        state.prevPrevLowBar  := prior.lBar
+    htfCandles.unshift(newHtfCandle())
+    while htfCandles.size() > storeN
+        htfCandles.pop().delete()
+    htfOpenBar := bar_index
+    htfOpenBars.unshift(bar_index)
+    if htfOpenBars.size() > 5
+        htfOpenBars.pop()
+    if showLH
+        if hLines.size() > 0
+            line.set_x2(hLines.first(), bar_index)
+            line.set_x2(lLines.first(), bar_index)
+        hLines.unshift(newLHLine(high))
+        lLines.unshift(newLHLine(low))
+        while hLines.size() > htfCandleCount
+            line.delete(hLines.pop())
+        while lLines.size() > htfCandleCount
+            line.delete(lLines.pop())
+else if htfCandles.size() > 0
+    htfCandles.set(0, htfCandles.first().update(high, low, close, bar_index))
+
+if htf2Ok
+    htf2Candles := manageExtraHTF(htf2Candles, htf2PeriodChanged, storeN)
+if htf3Ok
+    htf3Candles := manageExtraHTF(htf3Candles, htf3PeriodChanged, storeN)
+
+// ---------------- PSP EVENTS ----------------
+// A PSP only exists once an aligned-TF candle has CLOSED: checked on the bar that rolls HTF1 / HTF3 into a new candle.
+if psEnable and periodChanged and htfCandles.size() > 1
+    [pspE1, _] = f_ovPsp(htfCandles, 1)
+    if pspE1
+        lastPspBar := bar_index
+if psEnable and htf3Ok and htf3PeriodChanged and htf3Candles.size() > 1
+    [pspE3, _] = f_ovPsp(htf3Candles, 1)
+    if pspE3
+        lastPspBar := bar_index
+
+// ---------------- BIAS ENGINE ----------------
+// Profile TF (HTF2) candle decides the bias; the model TF (HTF1) is only used as a fallback source / agreement check.
+bool useModelSrc = biasSrc == 'Model TF (HTF1)' or not htf2Ok
+string valBaseTf = useModelSrc ? autoTf : htf2Tf
+int    valBaseSec = timeframe.in_seconds(valBaseTf)
+string valTfSel  = biasValTf != 'Auto' ? biasValTf : valBaseSec >= 14400 ? '15' : valBaseSec >= 3600 ? '5' : timeframe.period
+string valTf     = timeframe.in_seconds(valTfSel) < timeframe.in_seconds() ? timeframe.period : valTfSel
+[vtN, voN, vhN, vlN, vcN] = request.security(syminfo.tickerid, valTf, [time, open, high, low, close])
+if not na(vtN[1]) and vtN != vtN[1]
+    vaT.push(vtN[1])
+    vaO.push(voN[1])
+    vaH.push(vhN[1])
+    vaL.push(vlN[1])
+    vaC.push(vcN[1])
+    if vaT.size() > 800
+        vaT.shift()
+        vaO.shift()
+        vaH.shift()
+        vaL.shift()
+        vaC.shift()
+bool valNeed = biasAuto and biasNeedCisd
+[pfDir, pfPh, pfIdx] = f_profile(htf2Candles, biasNeedClose, valNeed and not useModelSrc)
+[mdDir, mdPh, mdIdx] = f_profile(htfCandles, biasNeedClose, valNeed and useModelSrc)
+[ltDir, ltPh, ltIdx] = f_profile(htf3Candles, biasNeedClose, false)
+int  srcDir      = useModelSrc ? mdDir : pfDir
+int  srcPh       = useModelSrc ? mdPh : pfPh
+int  srcIdx      = useModelSrc ? mdIdx : pfIdx
+bool conflict    = not useModelSrc and srcDir != 0 and mdDir != 0 and mdDir != srcDir
+
+// reversal quality (only for a C2-type profile candle): 2-stage on the profile TF itself, else fractalized by the model / lower TF
+bool srcIsC2 = srcDir != 0 and f_isC2(srcPh)
+bool starSrc = false
+bool starMd  = false
+bool starLt  = false
+if biasAuto and psEnable and srcIsC2
+    // q0 = the source candle itself, q1 = model TF C2 (fractal), q2 = lower TF C2 (fractal); stops at the first 2-stage
+    for q = 0 to 2
+        bool qOk = q == 0 or (q == 1 ? (not useModelSrc and not starSrc and mdDir == srcDir and f_isC2(mdPh)) : (not starSrc and not starMd and ltDir == srcDir and f_isC2(ltPh)))
+        if qOk
+            bool qTwo = f_twoOf(q == 0 ? (useModelSrc ? htfCandles : htf2Candles) : q == 1 ? htfCandles : htf3Candles, q == 0 ? srcIdx : q == 1 ? mdIdx : ltIdx, srcDir, q == 0 ? (useModelSrc ? 0 : 1) : q == 1 ? 0 : 2)
+            if q == 0
+                starSrc := qTwo
+            else if q == 1
+                starMd := qTwo
+            else
+                starLt := qTwo
+bool starAny   = starSrc or starMd or starLt
+bool starBlock = biasNeedStar and psEnable and srcIsC2 and not starAny
+
+if biasAuto
+    bool agreeBlock = biasNeedAgree and conflict
+    biasConfl  := conflict
+    biasDir    := (agreeBlock or starBlock) ? 0 : srcDir
+    biasPhase  := agreeBlock ? 'MODEL CONFLICT' : starBlock ? 'WAIT 2-STAGE' : f_phTxt(srcPh)
+    biasQual   := (not psEnable or not srcIsC2) ? '' : starSrc ? '★ ' + tfLabel(useModelSrc ? autoTf : htf2Tf) : starMd ? '★ ' + tfLabel(autoTf) + ' fractal' : starLt ? '★ ' + tfLabel(htf3Tf) + ' fractal' : 'no ★'
+    allowBuy   := biasDir == 1 or (biasDir == 0 and biasNoPhase == 'Show Both')
+    allowSell  := biasDir == -1 or (biasDir == 0 and biasNoPhase == 'Show Both')
+else
+    biasDir    := biasFilter == 'Bullish' ? 1 : biasFilter == 'Bearish' ? -1 : 0
+    biasPhase  := biasFilter == 'Neutral' ? 'NO FILTER' : 'MANUAL'
+
+// remove what the bias no longer allows (runs on the flip bar only)
+if biasErase
+    if allowBuy[1] and not allowBuy
+        f_biasCleanup(true)
+    if allowSell[1] and not allowSell
+        f_biasCleanup(false)
+
+// deck markers (C1-C2-C3 sweep marks) only follow the bias when 'Deck Follows Bias' is on
+bool deckBuy  = not biasDeck or allowBuy
+bool deckSell = not biasDeck or allowSell
+
+if showHtf2 and htf2Ok and (showHtf2Sweep or c123Show)
+    markTrigger(htf2C2BuyTrigger, deckBuy, 2, true, htf2Candles)
+    markTrigger(htf2C2SellTrigger, deckSell, 2, false, htf2Candles)
+if showHtf3 and htf3Ok and (showHtf3Sweep or c123Show)
+    markTrigger(htf3C2BuyTrigger, deckBuy, 2, true, htf3Candles)
+    markTrigger(htf3C2SellTrigger, deckSell, 2, false, htf3Candles)
+
+// HTF FVG — data already fetched inside the bundle requests above, no extra request.security() needed.
+if showFvgHtf1
+    manageFvg(fvgHtf1List, periodChanged, _f1Bear, _f1Bull, _f1BearBot, _f1BearTop, _f1BullBot, _f1BullTop, _f1T1, _f1T2, _f1Close, tfLabel(autoTf), fvgOnChart, fvgMaxCount)
+
+if showFvgHtf2 and htf2Ok
+    manageFvg(fvgHtf2List, htf2PeriodChanged, _f2Bear, _f2Bull, _f2BearBot, _f2BearTop, _f2BullBot, _f2BullTop, _f2T1, _f2T2, _f2Close, tfLabel(htf2Tf), fvgOnChart, fvgMaxCount)
+
+if showFvgHtf3 and htf3Ok
+    manageFvg(fvgHtf3List, htf3PeriodChanged, _f3Bear, _f3Bull, _f3BearBot, _f3BearTop, _f3BullBot, _f3BullTop, _f3T1, _f3T2, _f3Close, tfLabel(htf3Tf), fvgOnChart, fvgMaxCount)
+
+if showLH and htfCandles.size() > 0 and hLines.size() > 0
+    curCandle = htfCandles.first()
+    updateLHLine(hLines.first(), curCandle.h)
+    updateLHLine(lLines.first(), curCandle.l)
+
+if periodChanged
+    state.prevC2Buy  := c2Buy[1]
+    state.prevC2Sell := c2Sell[1]
+
+c2BuyTrigger  = periodChanged and state.prevC2Buy
+c2SellTrigger = periodChanged and state.prevC2Sell
+
+if c2BuyTrigger and allowBuy and bullReclaimed[1]
+    consumeLastEarlyCisd(bullEarlyCisdRecords)
+
+if c2SellTrigger and allowSell and bearReclaimed[1]
+    consumeLastEarlyCisd(bearEarlyCisdRecords)
+
+buySetup  := processC2(c2BuyTrigger, allowBuy, true, state.prevLow, state.prevLowBar, state.prevPrevLow, state.prevPrevLowBar, bullLevelFixed[1], bullIndexFixed[1], bullReclaimed[1], bullReclaimBar[1], buySetup)
+sellSetup := processC2(c2SellTrigger, allowSell, false, state.prevHigh, state.prevHighBar, state.prevPrevHigh, state.prevPrevHighBar, bearLevelFixed[1], bearIndexFixed[1], bearReclaimed[1], bearReclaimBar[1], sellSetup)
+
+markTrigger(c2BuyTrigger, deckBuy, 2, true, htfCandles)
+markTrigger(c2SellTrigger, deckSell, 2, false, htfCandles)
+
+buySetup  := buySetup.extendAndCheck()
+sellSetup := sellSetup.extendAndCheck()
+
+buySetup  := buySetup.checkC4Invalid()
+sellSetup := sellSetup.checkC4Invalid()
+
+buySetup  := buySetup.checkCisdConfirm()
+sellSetup := sellSetup.checkCisdConfirm()
+
+// model CISD confirmed on this bar by a live setup: record the event (qualifier gate / leg start)
+if not na(buySetup) and buySetup.justConfirmed
+    lastCisdBullTime := time
+    lastCisdBullBar  := bar_index
+    lastCisdBullLvl  := buySetup.cisdLevel
+    legFromTime      := time[math.max(0, bar_index - nz(buySetup.c2BarIndex, bar_index))]
+    buySetup.justConfirmed := false
+if not na(sellSetup) and sellSetup.justConfirmed
+    lastCisdBearTime := time
+    lastCisdBearBar  := bar_index
+    lastCisdBearLvl  := sellSetup.cisdLevel
+    legFromTime      := time[math.max(0, bar_index - nz(sellSetup.c2BarIndex, bar_index))]
+    sellSetup.justConfirmed := false
+
+// check every persistent dot against the current bar BEFORE new dots can form on it
+
+
+if showAlerts
+    if c2BuyTrigger and allowBuy and not showSweepC2Alerts
+        alert('Bullish C2 formed on ' + syminfo.ticker, alert.freq_once_per_bar)
+    if c2SellTrigger and allowSell and not showSweepC2Alerts
+        alert('Bearish C2 formed on ' + syminfo.ticker, alert.freq_once_per_bar)
+    if showHtf2C2Alerts and htf2Ok
+        if htf2C2BuyTrigger and allowBuy
+            alert('Bullish C2 formed on ' + syminfo.ticker + ' (' + tfLabel(htf2Tf) + ' HTF2)', alert.freq_once_per_bar)
+        if htf2C2SellTrigger and allowSell
+            alert('Bearish C2 formed on ' + syminfo.ticker + ' (' + tfLabel(htf2Tf) + ' HTF2)', alert.freq_once_per_bar)
+
+if showVlines and periodChanged
+    vLines.unshift(line.new(bar_index, low - ta.tr, bar_index, high + ta.tr, xloc.bar_index, extend.both, lineColor, lineStyleFromStr(lineStyle), lineWidth))
+    while vLines.size() > htfCandleCount
+        line.delete(vLines.pop())
+
+// ---------------- LIQUIDITY SOURCES ----------------
+// 1) chart-TF swing BSL/SSL (starts at the exact pivot bar)
+float liqPivotHigh = ta.pivothigh(high, liqSwingLen, liqSwingLen)
+float liqPivotLow  = ta.pivotlow(low, liqSwingLen, liqSwingLen)
+int   liqPivotTime = time[liqSwingLen]
+
+if showLiqChart and not na(liqPivotHigh)
+    addLiq(liqPivotHigh, true, liqPivotTime, tfLabel(timeframe.period) + ' BSL', 0, liqMaxLines)
+if showLiqChart and not na(liqPivotLow)
+    addLiq(liqPivotLow, false, liqPivotTime, tfLabel(timeframe.period) + ' SSL', 0, liqMaxLines)
+
+// 2) HTF swing BSL/SSL for HTF1 / HTF2 / HTF3 (starts at the exact LTF bar of the HTF extreme)
+[hs1Ph, hs1PhPx, hs1PhBar, hs1Pl, hs1PlPx, hs1PlBar] = f_htfSwing(autoTf)
+[hs2Ph, hs2PhPx, hs2PhBar, hs2Pl, hs2PlPx, hs2PlBar] = f_htfSwing(htf2TfS)
+[hs3Ph, hs3PhPx, hs3PhBar, hs3Pl, hs3PlPx, hs3PlBar] = f_htfSwing(htf3TfS)
+
+// HTF BSL/SSL only when the source TF is strictly above the chart TF
+int  chartSecs = timeframe.in_seconds()
+bool htf1Above = timeframe.in_seconds(autoTf) > chartSecs
+bool htf2Above = htf2Ok and timeframe.in_seconds(htf2TfS) > chartSecs
+bool htf3Above = htf3Ok and timeframe.in_seconds(htf3TfS) > chartSecs
+
+if showLiqHtf1 and htf1Above and hs1Ph
+    addLiq(hs1PhPx, true, hs1PhBar, tfLabel(autoTf) + ' BSL', 1, liqMaxLines)
+if showLiqHtf1 and htf1Above and hs1Pl
+    addLiq(hs1PlPx, false, hs1PlBar, tfLabel(autoTf) + ' SSL', 1, liqMaxLines)
+if showLiqHtf2 and htf2Above and hs2Ph
+    addLiq(hs2PhPx, true, hs2PhBar, tfLabel(htf2TfS) + ' BSL', 1, liqMaxLines)
+if showLiqHtf2 and htf2Above and hs2Pl
+    addLiq(hs2PlPx, false, hs2PlBar, tfLabel(htf2TfS) + ' SSL', 1, liqMaxLines)
+if showLiqHtf3 and htf3Above and hs3Ph
+    addLiq(hs3PhPx, true, hs3PhBar, tfLabel(htf3TfS) + ' BSL', 1, liqMaxLines)
+if showLiqHtf3 and htf3Above and hs3Pl
+    addLiq(hs3PlPx, false, hs3PlBar, tfLabel(htf3TfS) + ' SSL', 1, liqMaxLines)
+
+// 3) PDH/PDL, PWH/PWL — track the exact bar of the day/week extreme
+var float klDayH = na
+var float klDayL = na
+var int   klDayHBar = na
+var int   klDayLBar = na
+var float klPDH  = na
+var float klPDL  = na
+var int   klPDHBar = na
+var int   klPDLBar = na
+var float klWkH  = na
+var float klWkL  = na
+var int   klWkHBar = na
+var int   klWkLBar = na
+var float klPWH  = na
+var float klPWL  = na
+var int   klPWHBar = na
+var int   klPWLBar = na
+
+int  klShiftPD = klDayStart == '6 PM' ? 18 * 3600000 : 0
+bool newPdDay  = dayofmonth(time - klShiftPD, klTz) != dayofmonth(time[1] - klShiftPD, klTz)
+bool newPwWeek = newPdDay and dayofweek(time - klShiftPD, klTz) == (klDayStart == '6 PM' ? dayofweek.sunday : dayofweek.monday)
+
+if newPdDay
+    klPDH := klDayH
+    klPDHBar := klDayHBar
+    klPDL := klDayL
+    klPDLBar := klDayLBar
+    klDayH := high
+    klDayHBar := time
+    klDayL := low
+    klDayLBar := time
+if not newPdDay
+    if na(klDayH) or high > klDayH
+        klDayH := high
+        klDayHBar := time
+    if na(klDayL) or low < klDayL
+        klDayL := low
+        klDayLBar := time
+
+if newPwWeek
+    klPWH := klWkH
+    klPWHBar := klWkHBar
+    klPWL := klWkL
+    klPWLBar := klWkLBar
+    klWkH := high
+    klWkHBar := time
+    klWkL := low
+    klWkLBar := time
+if not newPwWeek
+    if na(klWkH) or high > klWkH
+        klWkH := high
+        klWkHBar := time
+    if na(klWkL) or low < klWkL
+        klWkL := low
+        klWkLBar := time
+
+// PD levels need a chart below 1D, PW levels need a chart below 1W
+bool pdTfOk = chartSecs < 86400
+bool pwTfOk = chartSecs < 604800
+if klShow and timeframe.isintraday
+    if pdTfOk and newPdDay and not na(klPDH) and showPDH
+        addLiq(klPDH, true, klPDHBar, 'PDH', 2, klHistory)
+    if pdTfOk and newPdDay and not na(klPDL) and showPDL
+        addLiq(klPDL, false, klPDLBar, 'PDL', 2, klHistory)
+    if pwTfOk and newPwWeek and not na(klPWH) and showPWH
+        addLiq(klPWH, true, klPWHBar, 'PWH', 3, klHistory)
+    if pwTfOk and newPwWeek and not na(klPWL) and showPWL
+        addLiq(klPWL, false, klPWLBar, 'PWL', 3, klHistory)
+
+// 4) sessions
+// sessions only exist on charts of 15m or lower; above that no session H/L, boxes or labels are created
+bool sessTfOk   = timeframe.isintraday and timeframe.in_seconds() <= 900
+bool sess1In    = not na(time(timeframe.period, sess1Time, klTz))
+bool sess1Start = sess1In and not sess1In[1]
+bool sess2In    = not na(time(timeframe.period, sess2Time, klTz))
+bool sess2Start = sess2In and not sess2In[1]
+bool sess3In    = not na(time(timeframe.period, sess3Time, klTz))
+bool sess3Start = sess3In and not sess3In[1]
+
+processSession(sess1, sess1In, sess1Start, showSess1 and klShow and sessTfOk, sess1Name, sess1Color)
+processSession(sess2, sess2In, sess2Start, showSess2 and klShow and sessTfOk, sess2Name, sess2Color)
+processSession(sess3, sess3In, sess3Start, showSess3 and klShow and sessTfOk, sess3Name, sess3Color)
+
+// currently active session(s)
+string curSess = ''
+if klShow and sessTfOk
+    if showSess1 and sess1In
+        curSess := joinTag(curSess, sess1Name)
+    if showSess2 and sess2In
+        curSess := joinTag(curSess, sess2Name)
+    if showSess3 and sess3In
+        curSess := joinTag(curSess, sess3Name)
+
+// ---------------- SWEEP EVENTS (independent of C2 / CISD) ----------------
+[swHi, swSessHi, swLo, swSessLo] = sweepLiqs()
+if swHi != ''
+    lastSwHiTime := time
+    lastSwHiTag  := swHi
+    lastSwHiBar  := bar_index
+if swLo != ''
+    lastSwLoTime := time
+    lastSwLoTag  := swLo
+    lastSwLoBar  := bar_index
+if swSessHi != ''
+    lastSessHiTime := time
+    lastSessHiTag  := swSessHi
+if swSessLo != ''
+    lastSessLoTime := time
+    lastSessLoTag  := swSessLo
+
+// ---------------- FVG TAP EVENTS (price overlapping an active HTF FVG) ----------------
+[tpU1, tgU1, tpD1, tgD1] = fvgTapScan(fvgHtf1List)
+[tpU2, tgU2, tpD2, tgD2] = fvgTapScan(fvgHtf2List)
+[tpU3, tgU3, tpD3, tgD3] = fvgTapScan(fvgHtf3List)
+if tpU1 or tpU2 or tpU3
+    lastFvgBullTime := time
+    lastFvgBullTag  := joinTag(joinTag(tgU1, tgU2), tgU3)
+if tpD1 or tpD2 or tpD3
+    lastFvgBearTime := time
+    lastFvgBearTag  := joinTag(joinTag(tgD1, tgD2), tgD3)
+
+// ---------------- CHART-TF FVG (taps scanned BEFORE this bar's new gap is registered) ----------------
+bool fvgChartOn   = showFvgChart
+bool fvgChartDraw = showFvgChart and fvgOnChart
+[tpUc, tpDc] = fvgTapLeg(fvgChartList, legFromTime)
+if tpUc
+    lastFvgChartBullBar := bar_index
+if tpDc
+    lastFvgChartBearBar := bar_index
+[cfBear, cfBull, cfBearBot, cfBearTop, cfBullBot, cfBullTop, cfT1, cfT2, cfClose] = f_detectFvg()
+float cfMin = cisd_atr * fvgChartMinAtr
+bool cfBearOk = cfBear and (cfBearTop - cfBearBot) >= cfMin
+bool cfBullOk = cfBull and (cfBullTop - cfBullBot) >= cfMin
+if fvgChartOn
+    manageFvg(fvgChartList, true, cfBearOk, cfBullOk, cfBearBot, cfBearTop, cfBullBot, cfBullTop, cfT1, cfT2, cfClose, tfLabel(timeframe.period), fvgChartDraw, fvgChartMax)
+
+// ---------------- CHART-TF SMT EVENTS (exactly one market takes the N-bar extreme) ----------------
+f_pairBreaks(float qh, float ql, bool inv, int w) =>
+    float loRef = ta.lowest(ql, w)[1]
+    float hiRef = ta.highest(qh, w)[1]
+    bool brkLo = inv ? qh > hiRef : ql < loRef
+    bool brkHi = inv ? ql < loRef : qh > hiRef
+    [brkLo, brkHi]
+
+bool myLL = low < ta.lowest(low, cxLook)[1]
+bool myHH = high > ta.highest(high, cxLook)[1]
+[p1bl, p1bh] = f_pairBreaks(q1h, q1l, inv1, cxLook)
+[p2bl, p2bh] = f_pairBreaks(q2h, q2l, inv2, cxLook)
+[p3bl, p3bh] = f_pairBreaks(q3h, q3l, inv3, cxLook)
+if (on1 and myLL != p1bl) or (on2 and myLL != p2bl) or (on3 and myLL != p3bl)
+    lastSmtLoBar := bar_index
+    lastSmtLoTime := time
+if (on1 and myHH != p1bh) or (on2 and myHH != p2bh) or (on3 and myHH != p3bh)
+    lastSmtHiBar := bar_index
+    lastSmtHiTime := time
+
+// ---------------- CONTINUATION CISD ----------------
+// Protected swings (see the engine above): after the model CISD, through C4.
+f_icMarkTakenAll(htfOpenT)
+buySetup  := buySetup.updateIc()
+sellSetup := sellSetup.updateIc()
+
+// ---------------- LIVE C2 STATE (valid in real time once an LTF CISD confirms) ----------------
+int  openBarNz  = nz(htfOpenBar, 0)
+bool earlyBear  = (bearReclaimed and nz(bearReclaimBar, -1) >= openBarNz) or nz(lastCisdBearBar, -1) >= openBarNz
+bool earlyBull  = (bullReclaimed and nz(bullReclaimBar, -1) >= openBarNz) or nz(lastCisdBullBar, -1) >= openBarNz
+bool liveC2Bear = c2Sell and bearPeriodSweep
+bool liveC2Bull = c2Buy and bullPeriodSweep
+// 4 formed (C2 closed, setup alive) | 3 live + CISD (valid) | 2 live, waiting CISD | 1 swept, not closed back in | 0 none
+int c2StBear = (not na(sellSetup) and not sellSetup.dead and sellSetup.phase != 0) ? 4 : (liveC2Bear and earlyBear) ? 3 : liveC2Bear ? 2 : bearPeriodSweep ? 1 : 0
+int c2StBull = (not na(buySetup) and not buySetup.dead and buySetup.phase != 0) ? 4 : (liveC2Bull and earlyBull) ? 3 : liveC2Bull ? 2 : bullPeriodSweep ? 1 : 0
+
+//#endregion
+
+//#region [HTF SMT ON CHART  (TF hierarchy)]
+// Candle-to-candle SMT of every deck TF (lower / model / profile), drawn on the chart between the two extremes.
+// Confirmed (closed-candle) SMTs only, so the chart stays clean. Sits BEFORE the deck / liquidity drawing so the 500-line budget never starves it.
+// 'Highest TF Only': SMTs of the same direction at the same extreme (same swing bar or same price) collapse into the highest TF,
+// the lower ones are folded into its label ('4H SMT +1H').
+// Multi-candle (lookback) SMTs are drawn dashed from the exact swing candle; they only fold into other lookback SMTs of the same swing.
+// Decks keep every TF separately. Bias gate: bearish SMT needs allowSell, bullish needs allowBuy.
+var array<line>  csLines  = array.new<line>()
+var array<label> csLabels = array.new<label>()
+
+f_csCol(int secs, bool bear) =>
+    smtChartCol == 'By Direction' ? (bear ? sxColBear : sxColBull) : secs >= 86400 ? smtTfD : secs >= 14400 ? smtTf4H : secs >= 3600 ? smtTf1H : secs >= 1800 ? smtTf30 : smtTfLow
+
+f_csCollect(array<HtfCandle> cs, string tf, array<int> kDir, array<int> kX1, array<float> kY1, array<int> kX2, array<float> kY2, array<int> kRk, array<string> kTg, array<string> kNm, array<int> kLb, bool liveBear, bool liveBull) =>
+    int n = math.min(cs.size(), htfCandleCount)
+    int secs = timeframe.in_seconds(tf)
+    string tg = tfLabel(tf)
+    // Closed candles always; the LIVE candle (i = 0) only once an LTF CISD confirmed in that direction this HTF candle (SMT + CISD)
+    if n > 1
+        for i = 0 to n - 2
+            HtfCandle c  = cs.get(i)
+            HtfCandle pv = cs.get(i + 1)
+            [sBear, sBull, bn, un] = f_ovSmt(cs, i)
+            if (not hxLbOn or hxKeepClassic) and (i > 0 or liveBear) and sBear and allowSell and not na(pv.hBar) and not na(c.hBar) and not f_ovInvalid(cs, i, false)
+                kDir.push(1)
+                kX1.push(pv.hBar)
+                kY1.push(pv.h)
+                kX2.push(c.hBar)
+                kY2.push(c.h)
+                kRk.push(secs)
+                kTg.push(tg)
+                kNm.push(bn)
+                kLb.push(0)
+            if (not hxLbOn or hxKeepClassic) and (i > 0 or liveBull) and sBull and allowBuy and not na(pv.lBar) and not na(c.lBar) and not f_ovInvalid(cs, i, true)
+                kDir.push(-1)
+                kX1.push(pv.lBar)
+                kY1.push(pv.l)
+                kX2.push(c.lBar)
+                kY2.push(c.l)
+                kRk.push(secs)
+                kTg.push(tg)
+                kNm.push(un)
+                kLb.push(0)
+            if hxLbOn
+                [lbBear, lbBull, lbBi, lbUi, lbBn, lbUn] = f_ovSmtLb(cs, i, hxLb)
+                if lbBear and (i > 0 or liveBear) and (not hxKeepClassic or lbBi > i + 1) and allowSell and not f_ovInvalid(cs, i, false)
+                    HtfCandle aB = cs.get(lbBi)
+                    if not na(aB.hBar) and not na(c.hBar)
+                        kDir.push(1)
+                        kX1.push(aB.hBar)
+                        kY1.push(aB.h)
+                        kX2.push(c.hBar)
+                        kY2.push(c.h)
+                        kRk.push(secs)
+                        kTg.push(tg)
+                        kNm.push(lbBn)
+                        kLb.push(lbBi - i)
+                if lbBull and (i > 0 or liveBull) and (not hxKeepClassic or lbUi > i + 1) and allowBuy and not f_ovInvalid(cs, i, true)
+                    HtfCandle aU = cs.get(lbUi)
+                    if not na(aU.lBar) and not na(c.lBar)
+                        kDir.push(-1)
+                        kX1.push(aU.lBar)
+                        kY1.push(aU.l)
+                        kX2.push(c.lBar)
+                        kY2.push(c.l)
+                        kRk.push(secs)
+                        kTg.push(tg)
+                        kNm.push(lbUn)
+                        kLb.push(lbUi - i)
+    0
+
+if barstate.islast
+    while csLines.size() > 0
+        line.delete(csLines.pop())
+    while csLabels.size() > 0
+        label.delete(csLabels.pop())
+    if smtChartShow and on1
+        array<int>    kDir = array.new<int>()
+        array<int>    kX1  = array.new<int>()
+        array<float>  kY1  = array.new<float>()
+        array<int>    kX2  = array.new<int>()
+        array<float>  kY2  = array.new<float>()
+        array<int>    kRk  = array.new<int>()
+        array<string> kTg  = array.new<string>()
+        array<string> kNm  = array.new<string>()
+        array<int>    kLb  = array.new<int>()
+        for dk = 0 to 2
+            if dk == 0 or (dk == 1 ? htf2Ok : htf3Ok)
+                f_csCollect(dk == 0 ? htfCandles : dk == 1 ? htf2Candles : htf3Candles, dk == 0 ? autoTf : dk == 1 ? htf2Tf : htf3Tf, kDir, kX1, kY1, kX2, kY2, kRk, kTg, kNm, kLb, dk == 0 and earlyBear, dk == 0 and earlyBull)
+        int m = kDir.size()
+        bool hier = smtChartMode == 'Highest TF Only'
+        array<bool>   kSup   = array.new<bool>(m, false)
+        array<string> kExtra = array.new<string>(m, '')
+        float tolPx = 2 * syminfo.mintick
+        if hier and m > 1
+            for j = 0 to m - 1
+                for k = 0 to m - 1
+                    // only fold lines of the same kind (classic with classic, lookback with lookback)
+                    if k != j and kDir.get(k) == kDir.get(j) and kRk.get(j) > kRk.get(k) and ((kLb.get(j) > 1) == (kLb.get(k) > 1))
+                        // classic: same extreme = the newer end; lookback: same swing = the older end
+                        bool sameExt = kLb.get(j) > 1 ? (kX1.get(j) == kX1.get(k) or math.abs(kY1.get(j) - kY1.get(k)) <= tolPx) : (kX2.get(j) == kX2.get(k) or math.abs(kY2.get(j) - kY2.get(k)) <= tolPx)
+                        if sameExt
+                            kSup.set(k, true)
+                            string tgK = kTg.get(k)
+                            if not str.contains(kExtra.get(j), tgK)
+                                kExtra.set(j, kExtra.get(j) + ' +' + tgK)
+        // Extreme Only: per direction keep the SMT whose highest (bearish) / lowest (bullish) point is the most extreme
+        int bestBear = -1
+        int bestBull = -1
+        if smtChartExtreme and m > 0
+            for k = 0 to m - 1
+                if not kSup.get(k)
+                    bool bk = kDir.get(k) == 1
+                    float exK = bk ? math.max(kY1.get(k), kY2.get(k)) : math.min(kY1.get(k), kY2.get(k))
+                    int bi = bk ? bestBear : bestBull
+                    bool better = bi < 0
+                    if not better
+                        float exB = bk ? math.max(kY1.get(bi), kY2.get(bi)) : math.min(kY1.get(bi), kY2.get(bi))
+                        better := (bk ? exK > exB : exK < exB) or (exK == exB and kRk.get(k) > kRk.get(bi))
+                    if better
+                        if bk
+                            bestBear := k
+                        else
+                            bestBull := k
+        if m > 0
+            for k = 0 to m - 1
+                if not kSup.get(k) and (not smtChartExtreme or k == bestBear or k == bestBull)
+                    bool bearK = kDir.get(k) == 1
+                    bool lbK = kLb.get(k) > 1
+                    color colK = f_csCol(kRk.get(k), bearK)
+                    if line.all.size() < 499
+                        csLines.push(line.new(kX1.get(k), kY1.get(k), kX2.get(k), kY2.get(k), xloc = xloc.bar_index, color = colK, style = lbK ? lineStyleFromStr(hxLbStyle) : line.style_solid, width = kRk.get(k) >= 14400 ? 2 : 1))
+                    if ovSmtTag != 'Off' and label.all.size() < 499
+                        string txtK = kTg.get(k) + ' SMT' + (lbK ? ' ·' + str.tostring(kLb.get(k)) : '') + (ovSmtTag == 'Names' ? ' ' + kNm.get(k) : '') + kExtra.get(k)
+                        csLabels.push(label.new(lbK ? kX1.get(k) : kX2.get(k), lbK ? kY1.get(k) : kY2.get(k), txtK, xloc = xloc.bar_index, yloc = yloc.price, style = bearK ? label.style_label_down : label.style_label_up, color = color.new(pnlBg, 12), textcolor = colK, size = size.tiny, text_font_family = gFont, text_formatting = text.format_bold, tooltip = (bearK ? 'Bearish' : 'Bullish') + ' ' + kTg.get(k) + ' SMT' + (lbK ? ' vs swing ' + str.tostring(kLb.get(k)) + ' candles back' : '') + ' · ' + kNm.get(k)))
+
+//#endregion
+
+//#region [PLOT]
+
+if barstate.islast
+    f_ovClear()
+    if validTf and htfCandles.size() > 0 and not hideHtf
+        // layout (left to right): lower TF (HTF3) | model TF (HTF1) | profile TF (HTF2)
+        int  deckSpan   = (htfCandleCount - 1) * candleSpacing + candleW
+        bool showLow    = showHtf3 and htf3Ok and htf3Candles.size() > 0
+        bool showProf   = showHtf2 and htf2Ok and htf2Candles.size() > 0
+        int  lowStart   = candleOffset
+        int  modelStart = candleOffset + (showLow ? deckSpan + htfGapBars : 0)
+        int  profStart  = modelStart + deckSpan + htfGapBars
+        color profCol   = biasDir == 1 ? biasUp : biasDir == -1 ? biasDn : htfInfoColor
+
+        for dk = 0 to 2
+            bool  dkOn  = dk == 0 or (dk == 1 ? showProf : showLow)
+            label dkLbl = dk == 0 ? htfInfoLbl : dk == 1 ? htf2InfoLbl : htf3InfoLbl
+            label dkNew = na
+            if dkOn
+                dkNew := drawDeck(dk == 0 ? htfCandles : dk == 1 ? htf2Candles : htf3Candles, bar_index + (dk == 0 ? modelStart : dk == 1 ? profStart : lowStart), dk == 0 ? autoTf : dk == 1 ? htf2Tf : htf3Tf, dk == 0 ? showSweep : dk == 1 ? showHtf2Sweep : showHtf3Sweep, fvgOvOn and (dk == 0 ? showFvgHtf1 : dk == 1 ? showFvgHtf2 : showFvgHtf3), dk == 0, dk == 0 and earlyBear, dk == 0 and earlyBull, dkLbl, dk == 1 and biasAuto ? '✦ ' : '', dk == 1 ? profCol : na, dk)
+            else if not na(dkLbl)
+                label.delete(dkLbl)
+            if dk == 0
+                htfInfoLbl := dkNew
+            else if dk == 1
+                htf2InfoLbl := dkNew
+            else
+                htf3InfoLbl := dkNew
+
+        if showHtfOpen and not na(htfOpenBar)
+            float htfOpenPx = htfCandles.first().o
+            curOpenX2 = box.get_right(htfCandles.first().body)
+            if na(htfOpenLn)
+                htfOpenLn := line.new(htfOpenBar, htfOpenPx, curOpenX2, htfOpenPx, xloc.bar_index, extend.none, htfOpenColor, lineStyleFromStr(htfOpenStyle), htfOpenWidth)
+            else
+                line.set_xy1(htfOpenLn, htfOpenBar, htfOpenPx)
+                line.set_xy2(htfOpenLn, curOpenX2, htfOpenPx)
+                line.set_color(htfOpenLn, htfOpenColor)
+                line.set_style(htfOpenLn, lineStyleFromStr(htfOpenStyle))
+                line.set_width(htfOpenLn, htfOpenWidth)
+    else
+        if not na(htfInfoLbl)
+            label.delete(htfInfoLbl)
+            htfInfoLbl := na
+        if not na(htf2InfoLbl)
+            label.delete(htf2InfoLbl)
+            htf2InfoLbl := na
+        if not na(htf3InfoLbl)
+            label.delete(htf3InfoLbl)
+            htf3InfoLbl := na
+
+// ---------------- INFO TABLE ----------------
+tbl_sz        = textSize(tbl_text_size)
+tbl_dim_color = color.new(tbl_text_color, 45)
+tblBg         = tbl_style == 'Text' ? noColor : tbl_bg_color
+tblFrame      = tbl_border ? color.new(tbl_text_color, 75) : noColor
+tblHead       = tbl_text_color == #787b86 ? #2a2e39 : tbl_text_color
+
+f_hms(int ms) =>
+    int totalSec = int(math.max(ms, 0) / 1000)
+    int dd = int(totalSec / 86400)
+    int hh = int((totalSec % 86400) / 3600)
+    int mm = int((totalSec % 3600) / 60)
+    int ss = int(totalSec % 60)
+    (dd > 0 ? str.tostring(dd) + 'd ' : '') + pad2(hh) + ':' + pad2(mm) + ':' + pad2(ss)
+
+f_biggerSize(string s) =>
+    switch s
+        'Tiny'   => size.small
+        'Small'  => size.normal
+        'Normal' => size.large
+        =>          size.huge
+
+var table infoTbl = na
+if barstate.islast
+    array<string> rows = array.new<string>()
+    array<color>  clrs = array.new<color>()
+    array<string> szs  = array.new<string>()
+    string head = tbl_show_symbol ? syminfo.ticker : ''
+    if tbl_ctf
+        head := head == '' ? tfLabel(timeframe.period) : head + ' (' + tfLabel(timeframe.period) + ')'
+    if head != ''
+        rows.push(head)
+        clrs.push(tblHead)
+        szs.push(tbl_sz)
+    if tbl_show_model
+        rows.push(validTf ? tfLabel(timeframe.period) + '-' + tfLabel(autoTf) + ' Model' : 'No Model')
+        clrs.push(validTf ? tbl_text_color : tbl_dim_color)
+        szs.push(tbl_sz)
+    if tbl_show_time and validTf
+        int nowRef = barstate.isrealtime ? int(timenow) : time_close
+        rows.push(f_hms(htfCloseT - nowRef))
+        clrs.push(tblHead)
+        szs.push(f_biggerSize(tbl_text_size))
+    if tbl_show_bias
+        string biasName = biasDir == 1 ? 'Bullish' : biasDir == -1 ? 'Bearish' : 'Neutral'
+        rows.push('Bias: ' + biasName + (biasAuto ? ' (Auto ' + biasPhase + (biasQual != '' ? ' ' + biasQual : '') + ')' : ''))
+        clrs.push(biasDir == 1 ? biasUp : biasDir == -1 ? biasDn : tbl_text_color)
+        szs.push(tbl_sz)
+    if tbl_show_smt
+        string smtTxt = not smtAny or not on1 ? '' : f_names(on1, name1 + (inv1 ? ' ↺' : ''), on2, name2 + (inv2 ? ' ↺' : ''), on3, name3 + (inv3 ? ' ↺' : ''))
+        rows.push('SMT (' + (manualMode ? 'Custom' : 'Auto') + '): ' + (smtTxt == '' ? 'n/a' : smtTxt))
+        clrs.push(smtTxt == '' ? tbl_dim_color : tbl_text_color)
+        szs.push(tbl_sz)
+    if tbl_show_date
+        rows.push(str.format_time(time_close, 'MMM dd yyyy', syminfo.timezone))
+        clrs.push(tbl_text_color)
+        szs.push(tbl_sz)
+
+    if not na(infoTbl)
+        table.delete(infoTbl)
+        infoTbl := na
+    if tbl_show and rows.size() > 0
+        infoTbl := table.new(tablePosition(tbl_pos_vert, tbl_pos_horiz), 1, rows.size(), bgcolor = tblBg, border_color = noColor, border_width = 0, frame_color = tblFrame, frame_width = tbl_border ? 1 : 0)
+        for r = 0 to rows.size() - 1
+            table.cell(infoTbl, 0, r, rows.get(r), text_color = clrs.get(r), bgcolor = tblBg, text_size = szs.get(r), text_halign = text.align_center, text_font_family = gFont, text_formatting = r == 0 and head != '' ? text.format_bold : text.format_none)
+
+// ---------------- STATUS CHIP (mode · TF chain · profile phase) ----------------
+var table chipTbl = na
+if barstate.islast
+    if not na(chipTbl)
+        table.delete(chipTbl)
+        chipTbl := na
+    if chipShow
+        string chipChain = tfLabel(timeframe.period) + ' ▸ ' + tfLabel(autoTf) + (htf2Ok ? ' ▸ ' + tfLabel(htf2Tf) : '')
+        string chipMode  = biasAuto ? 'AUTO' : biasFilter == 'Neutral' ? 'NEUTRAL' : 'MANUAL'
+        string chipArrow = biasDir == 1 ? '▲ ' : biasDir == -1 ? '▼ ' : '● '
+        string chipPh    = biasAuto ? biasPhase : biasFilter == 'Neutral' ? 'NO FILTER' : biasFilter == 'Bullish' ? 'BULLISH' : 'BEARISH'
+        string chipTxt   = chipMode + '  ·  ' + chipChain + '  ·  ' + chipArrow + chipPh + (biasAuto and biasQual != '' ? '  ·  ' + biasQual : '') + (biasAuto and biasConfl ? '  (model ≠)' : '')
+        color  chipCol   = biasDir == 1 ? biasUp : biasDir == -1 ? biasDn : pnlMute
+        chipTbl := table.new(tablePosition(chipVert, chipHoriz), 1, 1, bgcolor = color.new(pnlBg, 8), border_color = color.new(chipCol, 60), border_width = 1, frame_color = color.new(chipCol, 35), frame_width = 1)
+        table.cell(chipTbl, 0, 0, chipTxt, text_color = chipCol, bgcolor = color.new(pnlBg, 8), text_size = textSize(tbl_text_size), text_halign = text.align_center, text_font_family = gFont, text_formatting = text.format_bold, tooltip = 'Bias: ' + chipMode + ' | chain: ' + chipChain + ' | ' + chipPh + (biasQual != '' ? ' | reversal quality: ' + biasQual : '') + '\n★ = 2-stage crack in correlation (SMT+PSP, PSP+SMT, SMT+SMT). "fractal" = the 2-stage sits on the model / lower TF C2 of the same direction.')
+
+// ---------------- LIQUIDITY LINES (merged) ----------------
+if barstate.islast
+    renderLiq()
+
+// ---------------- GENERALISED SETUP TYPE ----------------
+// 0 none | 1 C2 closure (sweep + close back in + CISD) | 3 C3 closure (this asset did not sweep C1, a correlated asset did, then CISD confirms). SMT is reported separately.
+var array<label> lpBear = array.new<label>()
+var array<label> lpBull = array.new<label>()
+int    setupBear  = 0
+int    setupBull  = 0
+bool   smtBearYes = false
+bool   smtBullYes = false
+string smtBearTxt = ''
+string smtBullTxt = ''
+
+if barstate.islast
+    setupBear := (c2StBear == 3 or (c2StBear == 4 and (sellSetup.cisdConfirmed or nz(lastCisdBearBar, -1) >= sellSetup.c2BarIndex))) ? 1 : 0
+    setupBull := (c2StBull == 3 or (c2StBull == 4 and (buySetup.cisdConfirmed or nz(lastCisdBullBar, -1) >= buySetup.c2BarIndex))) ? 1 : 0
+    int nC = htfCandles.size()
+    if smtSetups and nC > 1
+        // a formed C2 compares the C2 candle (idx 1) with C1; otherwise the live candle (idx 0) with the previous one
+        int ibr = 0
+        int ibl = 0
+        if c2StBear == 4 and nC > 2
+            ibr := math.min(sellSetup.phase == 1 ? 1 : 2, nC - 2)
+        if c2StBull == 4 and nC > 2
+            ibl := math.min(buySetup.phase == 1 ? 1 : 2, nC - 2)
+        [bDiv, _, bNames, _] = f_ovSmt(htfCandles, ibr)
+        [_, uDiv, _, uNames] = f_ovSmt(htfCandles, ibl)
+        bool ownHi = htfCandles.get(ibr).h > htfCandles.get(ibr + 1).h
+        bool ownLo = htfCandles.get(ibl).l < htfCandles.get(ibl + 1).l
+        smtBearYes := bDiv and not f_ovInvalid(htfCandles, ibr, false)
+        smtBullYes := uDiv and not f_ovInvalid(htfCandles, ibl, true)
+        smtBearTxt := bNames
+        smtBullTxt := uNames
+        if setupBear == 0 and smtBearYes and not ownHi and earlyBear
+            setupBear := 3
+        if setupBull == 0 and smtBullYes and not ownLo and earlyBull
+            setupBull := 3
+
+// ---------------- PSP / 2-STAGE STATE (live formation or formed C2 only) ----------------
+var bool prevTwoBear = false
+var bool prevTwoBull = false
+bool   pspBearYes = false
+bool   pspBullYes = false
+bool   smtBearC2  = false
+bool   smtBullC2  = false
+bool   twoBearYes = false
+bool   twoBullYes = false
+string pspBearTxt = ''
+string pspBullTxt = ''
+string twoBearTxt = ''
+string twoBullTxt = ''
+
+if barstate.islast and psEnable and htfCandles.size() > 1
+    bool bearForm = c2StBear >= 2 or setupBear == 3
+    bool bullForm = c2StBull >= 2 or setupBull == 3
+    int  nC2 = htfCandles.size()
+    int  gBr = 0
+    int  gBl = 0
+    if c2StBear == 4
+        gBr := math.min(sellSetup.phase == 1 ? 1 : 2, nC2 - 2)
+    if c2StBull == 4
+        gBl := math.min(buySetup.phase == 1 ? 1 : 2, nC2 - 2)
+    if bearForm
+        [bP1, bP2, bS2, bS1, bL, bTwo, bPn, bSn, bAp] = f_ovGrade(htfCandles, gBr, false, 0)
+        pspBearYes := bP1 or bP2 or bAp
+        smtBearC2  := bS2
+        twoBearYes := bTwo
+        pspBearTxt := bPn
+        twoBearTxt := f_twoTxt(bS2, bS1, bP1 or bP2, bL, bAp)
+    if bullForm
+        [uP1, uP2, uS2, uS1, uL, uTwo, uPn, uSn, uAp] = f_ovGrade(htfCandles, gBl, true, 0)
+        pspBullYes := uP1 or uP2 or uAp
+        smtBullC2  := uS2
+        twoBullYes := uTwo
+        pspBullTxt := uPn
+        twoBullTxt := f_twoTxt(uS2, uS1, uP1 or uP2, uL, uAp)
+    if showAlerts and showPsAlerts
+        if twoBearYes and not prevTwoBear
+            alert('Bearish 2-Stage SMT (' + twoBearTxt + ') on ' + syminfo.ticker, alert.freq_once_per_bar)
+        if twoBullYes and not prevTwoBull
+            alert('Bullish 2-Stage SMT (' + twoBullTxt + ') on ' + syminfo.ticker, alert.freq_once_per_bar)
+    prevTwoBear := twoBearYes
+    prevTwoBull := twoBullYes
+
+// ---------------- LIVE PROJECTIONS (C2 + early CISD, or SMT + CISD) ----------------
+if barstate.islast
+    float lvlBr = nz(lastCisdBearBar, -1) >= openBarNz ? lastCisdBearLvl : (bearReclaimed and nz(bearReclaimBar, -1) >= openBarNz ? bearLevelFixed : na)
+    float lvlBl = nz(lastCisdBullBar, -1) >= openBarNz ? lastCisdBullLvl : (bullReclaimed and nz(bullReclaimBar, -1) >= openBarNz ? bullLevelFixed : na)
+    float extBr = stdDevCalc == 'Wick' ? h0 : h0Body
+    float extBl = stdDevCalc == 'Wick' ? l0 : l0Body
+    bool  lpOnBr = allowSell and (c2StBear == 3 or setupBear == 3)
+    bool  lpOnBl = allowBuy and (c2StBull == 3 or setupBull == 3)
+    liveProjLabels(false, lvlBr, lpOnBr ? extBr : na, h0Bar, lpBear)
+    liveProjLabels(true, lvlBl, lpOnBl ? extBl : na, l0Bar, lpBull)
+
+//#endregion
+
